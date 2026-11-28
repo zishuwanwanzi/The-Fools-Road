@@ -1,0 +1,318 @@
+:root {
+  --bg: #14141a;
+  --bg-2: #232027;
+  --bg-3: #1b1a20;
+  --paper: #e9e0cb;
+  --paper-2: #d9d0b8;
+  --gold: #c9a45c;
+  --gold-dim: #8a6f3a;
+  --gold-bright: #e3c887;
+  --ink: #3a3020;
+  --muted: #8a8a92;
+  --muted-light: #b5b5bc;
+  --spirit: #5a7a9a;
+  --danger: #8a3a3a;
+  --success: #5a7a4a;
+  --line: rgba(201, 164, 92, 0.35);
+  --serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  background: var(--bg);
+  color: var(--paper);
+  font-family: var(--serif);
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button {
+  font-family: var(--sans);
+  cursor: pointer;
+  border: none;
+  outline: none;
+  background: none;
+  color: inherit;
+}
+
+input {
+  font-family: var(--sans);
+  outline: none;
+}
+
+/* ===== 通用页面容器 ===== */
+.page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 灰雾氛围背景层 */
+.fog-bg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 20%, rgba(201, 164, 92, 0.10), transparent 55%),
+    radial-gradient(ellipse at 50% 90%, rgba(90, 122, 154, 0.12), transparent 50%),
+    var(--bg);
+  z-index: 0;
+}
+
+.fog-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 60% 40% at 20% 30%, rgba(140, 140, 150, 0.10), transparent 70%),
+    radial-gradient(ellipse 50% 35% at 80% 70%, rgba(140, 140, 150, 0.08), transparent 70%);
+  animation: fogDrift 18s ease-in-out infinite alternate;
+}
+
+.fog-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 45% 30% at 70% 20%, rgba(140, 140, 150, 0.07), transparent 70%),
+    radial-gradient(ellipse 55% 40% at 30% 80%, rgba(140, 140, 150, 0.09), transparent 70%);
+  animation: fogDrift 24s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes fogDrift {
+  0% { transform: translate3d(-2%, -1%, 0); opacity: 0.7; }
+  50% { transform: translate3d(2%, 1%, 0); opacity: 1; }
+  100% { transform: translate3d(-1%, 2%, 0); opacity: 0.7; }
+}
+
+/* 暗金装饰分隔线 */
+.divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--gold);
+  opacity: 0.7;
+  font-size: 13px;
+  letter-spacing: 4px;
+}
+.divider::before,
+.divider::after {
+  content: "";
+  height: 1px;
+  width: 60px;
+  background: linear-gradient(90deg, transparent, var(--gold), transparent);
+}
+
+/* ===== 居中卡片页（入口层） ===== */
+.center-page {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.panel {
+  width: 100%;
+  max-width: 440px;
+  background: linear-gradient(180deg, rgba(35, 32, 39, 0.92), rgba(27, 26, 32, 0.92));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 36px 32px;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.4),
+    0 20px 60px rgba(0, 0, 0, 0.55),
+    inset 0 0 40px rgba(201, 164, 92, 0.04);
+  backdrop-filter: blur(8px);
+  position: relative;
+}
+
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid rgba(201, 164, 92, 0.12);
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.panel-title {
+  text-align: center;
+  font-size: 22px;
+  letter-spacing: 6px;
+  color: var(--gold-bright);
+  margin-bottom: 6px;
+}
+
+.panel-sub {
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 26px;
+  letter-spacing: 1px;
+}
+
+/* 表单 */
+.field {
+  margin-bottom: 18px;
+}
+.field-label {
+  display: block;
+  font-size: 13px;
+  color: var(--muted-light);
+  margin-bottom: 7px;
+  letter-spacing: 1px;
+}
+.field-input {
+  width: 100%;
+  padding: 12px 14px;
+  background: rgba(20, 20, 26, 0.7);
+  border: 1px solid rgba(201, 164, 92, 0.28);
+  border-radius: 8px;
+  color: var(--paper);
+  font-size: 15px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.field-input:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(201, 164, 92, 0.12);
+}
+.field-input::placeholder {
+  color: #5b5b63;
+}
+.field-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.5px;
+}
+.field-hint.error {
+  color: var(--danger);
+}
+.field-hint.ok {
+  color: var(--success);
+}
+
+/* 按钮 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 13px 24px;
+  border-radius: 8px;
+  font-size: 16px;
+  letter-spacing: 3px;
+  transition: all 0.2s;
+  border: 1px solid var(--gold);
+  color: var(--gold-bright);
+  background: linear-gradient(180deg, rgba(201, 164, 92, 0.12), rgba(201, 164, 92, 0.04));
+}
+.btn:hover {
+  background: linear-gradient(180deg, rgba(201, 164, 92, 0.22), rgba(201, 164, 92, 0.08));
+  box-shadow: 0 0 18px rgba(201, 164, 92, 0.25);
+}
+.btn:active {
+  transform: translateY(1px);
+}
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.btn-primary {
+  background: linear-gradient(180deg, #d6b26a, #b8924a);
+  color: #1a160d;
+  border-color: #e0c080;
+  font-weight: 600;
+}
+.btn-primary:hover {
+  background: linear-gradient(180deg, #e3c887, #c9a45c);
+  color: #14140f;
+}
+.btn-block {
+  width: 100%;
+}
+.btn-ghost {
+  background: transparent;
+  border-color: rgba(138, 138, 146, 0.4);
+  color: var(--muted-light);
+}
+.btn-ghost:hover {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+/* 页面底部导航按钮行 */
+.page-actions {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  padding: 16px 24px calc(16px + env(safe-area-inset-bottom));
+}
+
+/* 顶部标题栏（身份/职业/模式选择页） */
+.page-head {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  padding: 30px 24px 10px;
+}
+.page-head h2 {
+  font-size: 24px;
+  letter-spacing: 8px;
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+.page-head p {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: 2px;
+}
+
+/* 通用转场淡入 */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.45s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(201, 164, 92, 0.3);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
