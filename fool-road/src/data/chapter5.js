@@ -106,15 +106,15 @@ export const chapter5Quizzes = {
   q1: {
     learn: {
       type: 'choice', subject: '操作系统 · 进程调度',
-      question: '参谋部的作战调度如操作系统中的「进程调度」。哪种调度算法让短任务优先执行，但也可能让长任务长期等待？',
+      question: '参谋部的四份军令同时到达，执行时间分别为 8、4、2、6 个时辰。按短作业优先（SJF）调度，平均等待时间是多少个时辰？',
       options: [
-        { key: 'A', text: '短作业优先（SJF）' },
-        { key: 'B', text: '先来先服务（FCFS）' },
-        { key: 'C', text: '随机调度' },
-        { key: 'D', text: '时间片轮转' }
+        { key: 'A', text: '5' },
+        { key: 'B', text: '6' },
+        { key: 'C', text: '7' },
+        { key: 'D', text: '8' }
       ],
       answer: 'A', score: 20,
-      explain: '短作业优先（SJF）优先执行耗时短的任务，长任务可能长期得不到调度（饥饿）。'
+      explain: 'SJF 按 2、4、6、8 执行，等待时间分别为 0、2、6、12，平均 = 20/4 = 5。若按到达顺序（8 在前）则平均等待会更大。'
     },
     fun: {
       type: 'order', subject: '沙盘调度',
@@ -131,16 +131,16 @@ export const chapter5Quizzes = {
   },
   q2: {
     learn: {
-      type: 'choice', subject: '操作系统 · 进程同步',
-      question: '军令系统陷入「循环等待」——甲令待乙令、乙令待丙令、丙令待甲令。这在操作系统中被称为？',
+      type: 'choice', subject: '操作系统 · 死锁避免',
+      question: '下列做法中，属于死锁「避免」而非「预防」的是？',
       options: [
-        { key: 'A', text: '死锁' },
-        { key: 'B', text: '互斥' },
-        { key: 'C', text: '同步' },
-        { key: 'D', text: '中断' }
+        { key: 'A', text: '每次分配前用银行家算法判断系统是否仍处于安全状态' },
+        { key: 'B', text: '破坏互斥条件，让资源可共享' },
+        { key: 'C', text: '规定所有进程按资源编号递增顺序申请' },
+        { key: 'D', text: '要求进程一次性申请全部所需资源' }
       ],
       answer: 'A', score: 20,
-      explain: '进程循环等待彼此占有的资源，即死锁（deadlock）。'
+      explain: '预防是破坏死锁四个必要条件之一（B 破坏互斥、C 破坏循环等待、D 破坏请求并保持）；避免不破坏条件，而是在每次分配时动态判断是否会进入不安全状态。'
     },
     fun: {
       type: 'choice', subject: '解除死锁',
@@ -158,9 +158,9 @@ export const chapter5Quizzes = {
   q3: {
     learn: {
       type: 'fill', subject: '操作系统 · 资源分配',
-      question: '银行家算法：系统共有 10 个资源，当前已分配 6 个，剩余可用资源是多少个？（填数字）',
-      answer: '4', score: 50,
-      explain: '可用资源 = 10 − 6 = 4。'
+      question: '军械库有 12 台设备，每个作战单位最多需要 3 台。为保证系统一定不会死锁，最多允许多少个单位同时申请设备？（填数字）',
+      answer: '5', score: 50,
+      explain: '最坏情况下每个单位先占 k−1=2 台：n 个单位占 2n 台。若 n=6，12 台被占满且各单位都还差 1 台，可能死锁；n=5 时只占 10 台，剩 2 台，至少有一个单位能补满 3 台并释放全部资源。故最多 5 个。'
     },
     fun: {
       type: 'fill', subject: '资源分配',
@@ -177,36 +177,39 @@ export const chapter5Quizzes = {
       steps: [
         {
           type: 'choice',
-          question: '第 1 步（进程调度）：为使平均等待时间最短，应优先采用哪种调度算法？',
+          question: '第 1 步（进程调度）：三个作业同时到达，运行时间分别为 6、3、9。按 SJF 调度，平均等待时间是？',
           options: [
-            { key: 'A', text: '短作业优先' },
-            { key: 'B', text: '先来先服务' },
-            { key: 'C', text: '后进先出' }
+            { key: 'A', text: '4' },
+            { key: 'B', text: '5' },
+            { key: 'C', text: '6' },
+            { key: 'D', text: '9' }
           ],
-          answer: 'A', explain: '短作业优先使平均等待时间最短。'
+          answer: 'A', explain: '按 3、6、9 执行，等待时间 0、3、9，平均 = 12/3 = 4。'
         },
         {
           type: 'choice',
-          question: '第 2 步（进程同步）：死锁四条件中，「资源只能被一个进程独占」指的是？',
+          question: '第 2 步（进程同步）：死锁四个必要条件中，「进程已占有资源，又申请新资源」对应？',
           options: [
-            { key: 'A', text: '互斥条件' },
-            { key: 'B', text: '请求与保持' },
-            { key: 'C', text: '循环等待' }
+            { key: 'A', text: '请求并保持' },
+            { key: 'B', text: '互斥' },
+            { key: 'C', text: '不可剥夺' },
+            { key: 'D', text: '循环等待' }
           ],
-          answer: 'A', explain: '「独占使用」对应互斥条件。'
+          answer: 'A', explain: '已持有且继续申请，即「请求并保持」；四个条件同时成立才可能死锁。'
         },
         {
           type: 'choice',
-          question: '第 3 步（资源分配）：银行家算法用于避免死锁，其核心是判断？',
+          question: '第 3 步（资源分配）：银行家算法在每次分配前判断系统是否处于？',
           options: [
-            { key: 'A', text: '系统是否处于安全状态' },
-            { key: 'B', text: '进程优先级' },
-            { key: 'C', text: '内存大小' }
+            { key: 'A', text: '安全状态' },
+            { key: 'B', text: '中断状态' },
+            { key: 'C', text: '就绪状态' },
+            { key: 'D', text: '死锁状态' }
           ],
-          answer: 'A', explain: '银行家算法判断分配后系统是否仍处于安全状态。'
+          answer: 'A', explain: '若存在一个安全序列，分配后系统仍能按序完成全部进程，才允许分配；否则等待。'
         }
       ],
-      explain: '进程调度（SJF）→ 死锁条件（互斥）→ 银行家算法（安全状态）。'
+      explain: '调度（SJF 平均等待）→ 条件（请求并保持）→ 分配（安全状态判断）。'
     },
     fun: {
       type: 'multi', subject: '风雪晋升仪式',

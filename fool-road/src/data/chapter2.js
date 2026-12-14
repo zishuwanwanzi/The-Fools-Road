@@ -117,17 +117,17 @@ export const chapter2Quizzes = {
   q1: {
     learn: {
       type: 'choice',
-      subject: '数据结构',
-      question: '流水线上的零件「先进先出」地流转，后进的零件排在后。这对应哪种数据结构？',
+      subject: '数据结构 · 循环队列',
+      question: '流水线上的零件「先进先出」地流转。若用容量为 8 的循环队列 Q[0..7] 缓存零件，当前 front = 5、rear = 2（rear 指向下一个空位），队列中现有几个零件？',
       options: [
-        { key: 'A', text: '队列（FIFO）' },
-        { key: 'B', text: '栈（LIFO）' },
-        { key: 'C', text: '哈希表' },
-        { key: 'D', text: '堆' }
+        { key: 'A', text: '5 个' },
+        { key: 'B', text: '3 个' },
+        { key: 'C', text: '6 个' },
+        { key: 'D', text: '8 个' }
       ],
       answer: 'A',
       score: 10,
-      explain: '队列是「先进先出（FIFO）」，像流水线按到达顺序处理；栈是「后进先出（LIFO）」，像叠盘子先取最上面。'
+      explain: '循环队列元素个数 = (rear − front + 容量) mod 容量 = (2 − 5 + 8) mod 8 = 5。直接算 rear − front 会得到负数，必须加上容量再取模。'
     },
     fun: {
       type: 'choice',
@@ -147,17 +147,17 @@ export const chapter2Quizzes = {
   q2: {
     learn: {
       type: 'choice',
-      subject: '数理统计',
-      question: '要判断「东区失踪者是否集中于某片工厂区」，最合理的做法是？',
+      subject: '数理统计 · 置信区间',
+      question: '从失踪名册中随机抽取 100 人，其中 62 人曾在同一片工厂区上工。取 z = 1.96，该比例的 95% 置信区间最接近？',
       options: [
-        { key: 'A', text: '收集失踪者信息，比较其分布与整体人口的差异（统计推断）' },
-        { key: 'B', text: '只看某一个失踪者的经历就下结论' },
-        { key: 'C', text: '凭直觉猜测，不依赖数据' },
-        { key: 'D', text: '直接忽略数据，认定纯属巧合' }
+        { key: 'A', text: '52.5% ~ 71.5%' },
+        { key: 'B', text: '57.0% ~ 67.0%' },
+        { key: 'C', text: '60.0% ~ 64.0%' },
+        { key: 'D', text: '43.9% ~ 80.1%' }
       ],
       answer: 'A',
       score: 20,
-      explain: '从样本（失踪者）推断总体（东区人口）的规律，需要抽样与统计推断，而不是以偏概全。'
+      explain: 'p̂ = 0.62，标准误 = √(0.62×0.38/100) ≈ 0.0485，1.96×0.0485 ≈ 0.095，区间 = 0.62 ± 0.095，即 [52.5%, 71.5%]。B 漏乘了 z，C 把区间凭空压缩，D 相当于样本量只有约 28 人。'
     },
     fun: {
       type: 'choice',
@@ -177,17 +177,19 @@ export const chapter2Quizzes = {
   q3: {
     learn: {
       type: 'order',
-      subject: '数据结构',
-      question: '按「整体到局部」的层次结构，排列工厂机器的组成（依次点击）：',
+      subject: '数据结构 · 层序遍历',
+      question: '工厂结构是一棵以「整座工厂」为根的树：工厂的孩子是车间甲、车间乙；车间甲的孩子是流水线 1、流水线 2；车间乙的孩子是流水线 3。按层序遍历（同一层从左到右）访问，顺序是（依次点击）：',
       options: [
-        { key: 'a', text: '整座工厂' },
-        { key: 'b', text: '地下车间' },
-        { key: 'c', text: '流水线' },
-        { key: 'd', text: '单个齿轮' }
+        { key: 'a', text: '流水线 2' },
+        { key: 'b', text: '整座工厂' },
+        { key: 'c', text: '流水线 3' },
+        { key: 'd', text: '车间乙' },
+        { key: 'e', text: '流水线 1' },
+        { key: 'f', text: '车间甲' }
       ],
-      answer: ['a', 'b', 'c', 'd'],
+      answer: ['b', 'f', 'd', 'e', 'a', 'c'],
       score: 20,
-      explain: '这是层次结构（树）：工厂 → 车间 → 流水线 → 齿轮，逐层细化。'
+      explain: '层序遍历按层访问：第 0 层「整座工厂」；第 1 层「车间甲、车间乙」；第 2 层「流水线 1、流水线 2、流水线 3」。层序遍历用队列实现，正好对应「先进先出」。'
     },
     fun: {
       type: 'order',
@@ -207,17 +209,17 @@ export const chapter2Quizzes = {
   q4: {
     learn: {
       type: 'choice',
-      subject: '概念辨析',
-      question: '关于「塔罗会」的运行机制，下列说法正确的是？',
+      subject: '数据结构 · 树',
+      question: '愚者与塔罗会成员是「一对多」的从属关系，成员之间没有直接联系。表示这种关系最合适的数据结构是？',
       options: [
-        { key: 'A', text: '成员以塔罗牌名作为代号，彼此隐藏真实身份' },
-        { key: 'B', text: '必须在现实世界面对面聚会' },
-        { key: 'C', text: '只有序列 0 的真神才能加入' },
-        { key: 'D', text: '聚会地点对所有人公开' }
+        { key: 'A', text: '树（一对多的层次结构）' },
+        { key: 'B', text: '图（任意多对多关系）' },
+        { key: 'C', text: '队列（线性先进先出）' },
+        { key: 'D', text: '栈（线性后进先出）' }
       ],
       answer: 'A',
       score: 10,
-      explain: '塔罗会在灰雾之上的源堡召开，成员以塔罗牌代号相称，以隐藏身份、降低暴露风险。'
+      explain: '一个根节点对应多个子节点、子节点之间无连接，且不存在环，正是树的结构。若成员彼此也有联系，才需要用图；队列与栈只描述线性次序。'
     },
     fun: {
       type: 'choice',
@@ -238,47 +240,47 @@ export const chapter2Quizzes = {
     learn: {
       type: 'multi',
       subject: '历史回响 · 递归 / 动态规划',
-      question: '重演大雾霾的历史，走通层层嵌套的因果分支。',
+      question: '重演大雾霾的历史：因果分支层层嵌套、大量重叠，须求出代价最小的重演路径。',
       score: 300,
       steps: [
         {
           type: 'choice',
-          question: '第 1 步（策略）：历史因果层层嵌套、环环相扣，最适合用什么方法走通？',
+          question: '第 1 步（策略）：历史因果存在大量重叠子分支，要计算「最小代价路径」，应采用哪种方法？',
           options: [
-            { key: 'A', text: '递归 / 动态规划：把大问题分解为重叠的子问题，逐步求最优' },
-            { key: 'B', text: '暴力枚举所有可能，且不做任何记忆' },
-            { key: 'C', text: '只凭最后一刻的直觉随机决定' },
-            { key: 'D', text: '忽略因果，只看最终结果' }
+            { key: 'A', text: '动态规划：利用最优子结构与重叠子问题，逐层求最优' },
+            { key: 'B', text: '暴力枚举所有分支，且不记忆任何中间结果' },
+            { key: 'C', text: '贪心：每一步只选眼前代价最小的分支' },
+            { key: 'D', text: '随机抽取一条分支当作答案' }
           ],
           answer: 'A',
-          explain: '递归把问题分解为子问题；动态规划再用「记忆化」避免重复计算，适合有重叠子结构的因果链。'
+          explain: '最优子结构保证「全局最优由子问题最优构成」，重叠子问题又允许复用结果，这正是动态规划适用条件。暴力枚举会指数爆炸，贪心不保证全局最优。'
         },
         {
           type: 'choice',
-          question: '第 2 步（计算）：4 个关键节点，每个节点有 3 种选择，完整路径共有多少条？',
+          question: '第 2 步（计算）：从起点 A 到终点 D 有两条路。A→B 代价 3、B→D 代价 6；A→C 代价 5、C→D 代价 2。最小总代价是？',
           options: [
-            { key: 'A', text: '12 条' },
-            { key: 'B', text: '64 条' },
-            { key: 'C', text: '81 条' },
-            { key: 'D', text: '4 条' }
+            { key: 'A', text: '7' },
+            { key: 'B', text: '8' },
+            { key: 'C', text: '9' },
+            { key: 'D', text: '11' }
           ],
-          answer: 'C',
-          explain: '3^4 = 81 条完整路径，枚举会爆炸，所以需要动态规划剪枝。'
+          answer: 'A',
+          explain: 'dp[D] = min(dp[B] + 6, dp[C] + 2) = min(3 + 6, 5 + 2) = min(9, 7) = 7。若只看 A→B 更短就贪心选 B，会误得 9。'
         },
         {
           type: 'choice',
-          question: '第 3 步（本质）：动态规划相比朴素递归的关键优化是？',
+          question: '第 3 步（本质）：动态规划能避开指数级枚举，根本原因是？',
           options: [
-            { key: 'A', text: '记忆化：存储已求子问题的结果，避免重复计算' },
-            { key: 'B', text: '随机化：随机选择分支' },
-            { key: 'C', text: '缩小问题：把大问题直接丢弃' },
-            { key: 'D', text: '改变答案：用近似值代替精确值' }
+            { key: 'A', text: '重叠子问题被记忆化，每个子问题只求解一次' },
+            { key: 'B', text: '因为问题规模一定很小' },
+            { key: 'C', text: '因为贪心策略总是最优' },
+            { key: 'D', text: '因为可以随机采样代替精确计算' }
           ],
           answer: 'A',
-          explain: '记忆化（Memoization）是 DP 的核心：把子问题结果存起来，重复遇到时直接取用。'
+          explain: '记忆化把已求子问题的结果存起来，重复遇到直接取用，从而把指数级枚举降为多项式级。'
         }
       ],
-      explain: '三步递进：策略（递归/DP）→ 计算（3^4=81 条路径）→ 本质（记忆化避免重复计算）。'
+      explain: '策略（DP 适用条件）→ 计算（dp 取最小）→ 本质（记忆化消除重复子问题）。'
     },
     fun: {
       type: 'multi',
@@ -337,48 +339,48 @@ export const chapter2Quizzes = {
   q6: {
     learn: {
       type: 'multi',
-      subject: '序列 8 晋升考核',
+      subject: '序列 8 晋升考核 · 综合',
       question: '晋升序列 8 的考核：综合运用本章所学（数据结构 + 数理统计）。',
       score: 500,
       steps: [
         {
           type: 'choice',
-          question: '第 1 步（结构）：值夜者任务按「先来先处理」排队分派，应使用？',
+          question: '第 1 步（数据结构）：值夜者的档案按编号有序存放，共 1024 份。用二分查找定位一份档案，最多需要比较几次？',
           options: [
-            { key: 'A', text: '队列（FIFO）' },
-            { key: 'B', text: '栈（LIFO）' },
-            { key: 'C', text: '随机存取' },
-            { key: 'D', text: '无序集合' }
+            { key: 'A', text: '10 次' },
+            { key: 'B', text: '11 次' },
+            { key: 'C', text: '512 次' },
+            { key: 'D', text: '1024 次' }
           ],
           answer: 'A',
-          explain: '「先来先处理」即先进先出，用队列。'
+          explain: '二分查找每次折半，最多 ⌈log₂1024⌉ = 10 次。'
         },
         {
           type: 'choice',
-          question: '第 2 步（统计）：观测 5 个异常灵性读数 2、4、6、8、10，均值是？',
+          question: '第 2 步（统计）：总体标准差为 12，抽取容量 36 的样本，样本均值的标准误是？',
           options: [
-            { key: 'A', text: '5' },
-            { key: 'B', text: '6' },
-            { key: 'C', text: '7' },
-            { key: 'D', text: '8' }
+            { key: 'A', text: '2' },
+            { key: 'B', text: '3' },
+            { key: 'C', text: '12' },
+            { key: 'D', text: '0.33' }
           ],
-          answer: 'B',
-          explain: '(2+4+6+8+10) ÷ 5 = 30 ÷ 5 = 6。'
+          answer: 'A',
+          explain: '标准误 = σ / √n = 12 / √36 = 12 / 6 = 2。'
         },
         {
           type: 'choice',
-          question: '第 3 步（本质）：晋升考核要你「同时运用数据结构与统计」的根本原因是？',
+          question: '第 3 步（本质）：样本量从 36 增大到 144，样本均值的标准误变为原来的？',
           options: [
-            { key: 'A', text: '非凡世界的信息天然结构化，又充满不确定性' },
-            { key: 'B', text: '两者毫无关联，只是考核形式' },
-            { key: 'C', text: '只需死记结论即可通过' },
-            { key: 'D', text: '非凡能力不依赖任何知识' }
+            { key: 'A', text: '1/2' },
+            { key: 'B', text: '1/4' },
+            { key: 'C', text: '2 倍' },
+            { key: 'D', text: '不变' }
           ],
           answer: 'A',
-          explain: '结构（数据结构）刻画秩序，统计（数理统计）应对不确定性——这正是洞察诡秘世界的方法。'
+          explain: '标准误与 √n 成反比：√(36/144) = 1/2。样本量翻 4 倍，精度只提高 1 倍，这是统计推断的基本代价。'
         }
       ],
-      explain: '三步递进：结构（队列）→ 统计（均值）→ 本质（结构 + 不确定性）。'
+      explain: '结构（二分 ⌈log₂1024⌉）→ 统计（标准误 σ/√n）→ 本质（标准误随 √n 缩小）。'
     },
     fun: {
       type: 'multi',

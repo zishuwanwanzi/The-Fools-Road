@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch src/index.js",
-    "start": "node src/index.js"
+    "dev": "node --watch src/start.js",
+    "start": "node src/start.js",
+    "test": "node --test test/*.test.js",
+    "test:coverage": "node --test --experimental-test-coverage test/*.test.js",
+    "test:integration": "node --test test-integration/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

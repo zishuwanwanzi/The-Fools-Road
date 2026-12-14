@@ -127,16 +127,16 @@ export const chapter7Scenes = [
 export const chapter7Quizzes = {
   q1: {
     learn: {
-      type: 'choice', subject: '本质辨析 · 极限/特征值',
-      question: '在无光的黑暗中，光依然是光——无论环境如何变化，其本质不变。下列哪项最接近「矩阵特征值」的含义？',
+      type: 'choice', subject: '线性代数 · 特征值',
+      question: '若 n 阶矩阵 A 满足 A² = A（幂等矩阵），则它的特征值只能是？',
       options: [
-        { key: 'A', text: '矩阵在某个方向上只被伸缩、方向不变的伸缩因子' },
-        { key: 'B', text: '矩阵的行数' },
-        { key: 'C', text: '矩阵中最大的元素' },
-        { key: 'D', text: '矩阵的行列式' }
+        { key: 'A', text: '0 或 1' },
+        { key: 'B', text: '1 或 −1' },
+        { key: 'C', text: '只能是 0' },
+        { key: 'D', text: '任意实数' }
       ],
-      answer: 'A', score: 20,
-      explain: '特征值刻画线性变换在特征向量方向上不变的伸缩因子，是「不变量」的核心。'
+      answer: 'A', score: 50,
+      explain: '设 Ax = λx（x ≠ 0），则 A²x = λ²x；又 A² = A，得 λ² = λ，即 λ(λ − 1) = 0，故 λ = 0 或 1。无论矩阵多大，特征值都被这一不变量锁死。'
     },
     fun: {
       type: 'choice', subject: '机关破解',
@@ -154,15 +154,15 @@ export const chapter7Quizzes = {
   q2: {
     learn: {
       type: 'order', subject: '跨学科统一',
-      question: '多部典籍用不同语言描述同一源头。请按「从表象现象到统一本质」的认知顺序排列这些学科。',
+      question: '同一件事「解线性方程组」，有四层描述。请按「从具体计算到抽象本质」排序（依次点击）：',
       options: [
-        { key: 'A', text: '历史：记录世界发生了什么' },
-        { key: 'B', text: '天文：观察天体的运行' },
-        { key: 'C', text: '数学：抽象出背后的规律' },
-        { key: 'D', text: '神秘学：指向万物同源的真相' }
+        { key: 'A', text: '秩与维数：自由度由 n − rank(A) 决定' },
+        { key: 'B', text: '高斯消元：逐步消去未知数' },
+        { key: 'C', text: '列空间：b 是否落在 A 的列空间中' },
+        { key: 'D', text: '矩阵求逆：x = A⁻¹b' }
       ],
-      answer: ['A', 'B', 'C', 'D'], score: 30,
-      explain: '历史记录现象 → 天文观察运行 → 数学抽象规律 → 神秘学指向同源真相。'
+      answer: ['B', 'D', 'C', 'A'], score: 50,
+      explain: '计算（高斯消元）→ 代数（求逆）→ 几何（列空间）→ 不变量（秩与维数），四层语言描述同一件事。'
     },
     fun: {
       type: 'choice', subject: '符号对应',
@@ -179,42 +179,45 @@ export const chapter7Quizzes = {
   },
   q3: {
     learn: {
-      type: 'multi', subject: '还原型 · 回溯算法/拓扑排序',
-      question: '历史片段被时间扭曲、顺序错乱，需还原真相。请完成三步推导。',
+      type: 'multi', subject: '历史回响 · 回溯算法/拓扑排序',
+      question: '历史片段被时间扭曲、顺序错乱，需用算法还原真相。请完成三步推导。',
       score: 300,
       steps: [
         {
           type: 'choice',
-          question: '第 1 步：历史片段顺序错乱，要还原先后关系，最适合的方法是？',
+          question: '第 1 步：碎片依赖为 A→B、B→C、C→A。用拓扑排序还原先后，结果是？',
           options: [
-            { key: 'A', text: '拓扑排序（按依赖关系排序）' },
-            { key: 'B', text: '随机排列' },
-            { key: 'C', text: '打乱顺序' }
+            { key: 'A', text: '不存在拓扑序——依赖成环' },
+            { key: 'B', text: 'A → B → C' },
+            { key: 'C', text: 'C → B → A' },
+            { key: 'D', text: '三种顺序都合法' }
           ],
-          answer: 'A', explain: '拓扑排序用于按依赖关系还原事件的先后顺序。'
+          answer: 'A', explain: '拓扑排序只存在于有向无环图（DAG）。三个依赖首尾相接成环，说明这几段「历史」中至少有一段是伪造的。'
         },
         {
           type: 'choice',
-          question: '第 2 步：还原过程中遇到死路，应如何处理？',
+          question: '第 2 步：把依赖改为 A→B、A→C、B→D、C→D，下列哪个是合法拓扑序？',
           options: [
-            { key: 'A', text: '回溯到上一步，尝试其他分支' },
-            { key: 'B', text: '继续向前硬走' },
-            { key: 'C', text: '直接放弃' }
+            { key: 'A', text: 'A → B → C → D' },
+            { key: 'B', text: 'B → A → C → D' },
+            { key: 'C', text: 'D → A → B → C' },
+            { key: 'D', text: 'C → A → B → D' }
           ],
-          answer: 'A', explain: '回溯算法在遇到死路时回退并尝试其他可能。'
+          answer: 'A', explain: 'A 必须最早、D 必须最后，B 与 C 之间无约束。A→B→C→D 满足全部依赖；B 项违反 A→B，C 项违反 A→D 的先行关系。'
         },
         {
           type: 'choice',
-          question: '第 3 步：还原出的真相是？',
+          question: '第 3 步：若还原途中发现某条路径必然矛盾，回溯法的正确处理是？',
           options: [
-            { key: 'A', text: '神弃之地是被外神降临永久夺走了光' },
-            { key: 'B', text: '神弃之地是被神明遗弃' },
-            { key: 'C', text: '神弃之地本就没有光' }
+            { key: 'A', text: '撤销当前选择，回退到上一个分叉点尝试其他分支' },
+            { key: 'B', text: '忽略矛盾继续向前推进' },
+            { key: 'C', text: '把所有碎片重新随机排列' },
+            { key: 'D', text: '直接宣布历史不可还原' }
           ],
-          answer: 'A', explain: '真相：外神降临，永久夺走了这片土地的光。'
+          answer: 'A', explain: '回溯法通过「选择—试探—撤销」系统地遍历解空间，遇死路就回退换分支，才不会漏掉真正的因果链。'
         }
       ],
-      explain: '拓扑排序 → 回溯 → 真相：外神降临夺走了光。'
+      explain: '有环判定 → DAG 拓扑序 → 回溯撤销，三步还原被扭曲的历史。'
     },
     fun: {
       type: 'order', subject: '时序还原',
@@ -231,10 +234,10 @@ export const chapter7Quizzes = {
   },
   q4: {
     learn: {
-      type: 'fill', subject: '本质理解 · 递归/NP',
-      question: '汉诺塔问题：把 n 个圆盘从 A 柱移到 C 柱，最少需要 2ⁿ − 1 步。当 n = 3 时，最少需要多少步？（填数字）',
-      answer: '7', score: 50,
-      explain: '2³ − 1 = 7。递归问题的代价随规模指数增长，正如深渊无穷无尽。'
+      type: 'fill', subject: '递归 · 复杂度',
+      question: '递归式 T(n) = 2T(n/2) + n，且 T(1) = 1。T(8) 等于多少？（填数字）',
+      answer: '32', score: 50,
+      explain: 'T(2) = 2×1 + 2 = 4，T(4) = 2×4 + 4 = 12，T(8) = 2×12 + 8 = 32。展开可得 T(n) = n + n·log₂n，渐近复杂度为 O(n log n)。'
     },
     fun: {
       type: 'choice', subject: '机关破解',
@@ -257,36 +260,39 @@ export const chapter7Quizzes = {
       steps: [
         {
           type: 'choice',
-          question: '第 1 步（不变量）：在纷繁变化中寻找不变本质，最应抓住的是？',
+          question: '第 1 步（不变量）：若矩阵 A 的特征值为 2、3，则 A² 的特征值为？',
           options: [
-            { key: 'A', text: '特征值与不变量（变化中不变的东西）' },
-            { key: 'B', text: '随机噪声' },
-            { key: 'C', text: '表面现象' }
+            { key: 'A', text: '4、9' },
+            { key: 'B', text: '2、3' },
+            { key: 'C', text: '5、6' },
+            { key: 'D', text: '1、1' }
           ],
-          answer: 'A', explain: '变化中不变的「不变量」才是本质所在。'
+          answer: 'A', explain: 'Ax = λx ⇒ A²x = λ²x，故特征值平方：2² = 4、3² = 9。'
         },
         {
           type: 'choice',
-          question: '第 2 步（跨学科统一）：不同领域的知识指向同一真相，应如何理解？',
+          question: '第 2 步（统一）：拓扑排序能够成立的图必须满足？',
           options: [
-            { key: 'A', text: '它们是同一本质的不同表述' },
-            { key: 'B', text: '它们彼此无关' },
-            { key: 'C', text: '只能相信其中一种' }
+            { key: 'A', text: '有向且无环（DAG）' },
+            { key: 'B', text: '无向且连通' },
+            { key: 'C', text: '存在负权边' },
+            { key: 'D', text: '是完全图' }
           ],
-          answer: 'A', explain: '跨学科统一：不同语言描述同一本质。'
+          answer: 'A', explain: '有环时先后关系自相矛盾，无法排出线性序；有向无环是拓扑序存在且唯一的充要前提（唯一还要求全序约束）。'
         },
         {
           type: 'choice',
-          question: '第 3 步（无穷/不可解）：面对「深渊」般的不可解问题，正确的态度是？',
+          question: '第 3 步（无穷）：递归式 T(n) = 2T(n/2) + n 的渐近复杂度是？',
           options: [
-            { key: 'A', text: '理解其本质，而非穷尽计算' },
-            { key: 'B', text: '无限计算下去' },
-            { key: 'C', text: '放弃' }
+            { key: 'A', text: 'O(n log n)' },
+            { key: 'B', text: 'O(n²)' },
+            { key: 'C', text: 'O(n)' },
+            { key: 'D', text: 'O(log n)' }
           ],
-          answer: 'A', explain: '理解本质优于穷尽计算，这是对「无穷」的洞察。'
+          answer: 'A', explain: '每层总代价为 n，共 log₂n 层，故 T(n) = Θ(n log n)；这正是归并排序的复杂度。'
         }
       ],
-      explain: '不变量 → 统一本质 → 理解无穷，跨学科综合证明。'
+      explain: '特征值（A² 对应 λ²）→ 拓扑序（DAG）→ 递归展开（n log n）。'
     },
     fun: {
       type: 'multi', subject: '天使晋升仪式',

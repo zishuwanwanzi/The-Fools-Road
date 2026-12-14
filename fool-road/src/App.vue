@@ -1,7 +1,12 @@
 <script setup>
+import { onMounted } from 'vue'
 import { useGame } from './store/game'
+import { loadRemoteOverrides } from './data/admin'
 
 const game = useGame()
+
+// 启动时预加载管理员题库覆盖（后台改题对玩家生效），失败静默降级本地
+onMounted(() => { loadRemoteOverrides().catch(() => {}) })
 </script>
 
 <template>

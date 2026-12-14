@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { useGame, progressRoute, syncProfileNow } from '../store/game'
+import { useGame, progressRoute, syncProfileNow, pullSave } from '../store/game'
 import { api, setUserToken, setCurrentUser, setAdminToken } from '../api'
 import loginBg from '../assets/login-visual.png'
 
@@ -71,6 +71,10 @@ async function submit() {
     setCurrentUser(r.user)
     // 恢复云端昵称：换设备/清缓存登录后，本地昵称与服务器保持一致，避免误判为「未建角色」
     if (r.user && r.user.nickname) game.nickname = r.user.nickname
+    // 本地无进度（新设备/清缓存）时，从云端恢复整份存档
+    if (!game.nickname && !Object.keys(game.chapterProgress || {}).length) {
+      await pullSave()
+    }
     enter()
     syncProfileNow()
   } catch (e) {
@@ -174,8 +178,8 @@ function enterAdmin() {
 
           <div class="field-hint error" v-if="error">{{ error }}</div>
 
-          <button class="btn btn-primary btn-block" style="margin-top: 8px" @click="submit">
-            {{ mode === 'login' ? '登 录' : '注册并进入' }}
+          <button class="btn btn-primary btn-block" style="margin-top: 8px" :disabled="submitting" @click="submit">
+            {{ submitting ? '处理中…' : (mode === 'login' ? '登 录' : '注册并进入') }}
           </button>
 
           <div class="switch-line">
@@ -211,8 +215,8 @@ function enterAdmin() {
 
           <div class="field-hint error" v-if="error">{{ error }}</div>
 
-          <button class="btn btn-primary btn-block" style="margin-top: 8px" @click="submit">
-            {{ adminInited ? '登 录' : '设置并进入' }}
+          <button class="btn btn-primary btn-block" style="margin-top: 8px" :disabled="submitting" @click="submit">
+            {{ submitting ? '处理中…' : (adminInited ? '登 录' : '设置并进入') }}
           </button>
         </template>
       </div>

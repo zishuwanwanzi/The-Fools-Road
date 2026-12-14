@@ -163,16 +163,16 @@ export const chapter8Scenes = [
 export const chapter8Quizzes = {
   q1: {
     learn: {
-      type: 'choice', subject: '线性代数 · 空间变换 / 特征值',
-      question: '星界中「上下前后」都是相对的、可变换的。在空间变换中，那种「方向不变、只被伸缩」的特殊方向，对应什么？',
+      type: 'choice', subject: '线性代数 · 旋转 / 特征值',
+      question: '平面上的旋转变换 R 把每个向量旋转 90°。关于 R 的特征值，下列说法正确的是？',
       options: [
-        { key: 'A', text: '特征向量（变换后方向不变，只被特征值伸缩）' },
-        { key: 'B', text: '任意向量' },
-        { key: 'C', text: '零向量' },
-        { key: 'D', text: '单位矩阵' }
+        { key: 'A', text: '没有实特征值——没有任何实方向在旋转后保持方向不变' },
+        { key: 'B', text: '特征值为 1 和 −1' },
+        { key: 'C', text: '特征值为 0 和 1' },
+        { key: 'D', text: '特征值为 90' }
       ],
       answer: 'A', score: 20,
-      explain: '特征向量在空间变换后方向不变，只被特征值伸缩，是空间中「不变的方向」。'
+      explain: '旋转 90° 的矩阵特征值为 ±i，在实数域内没有特征向量。任何非零实向量转过 90° 都会指向新方向，正对应「星界中上下前后皆为相对」。'
     },
     fun: {
       type: 'choice', subject: '星界的坐标',
@@ -189,16 +189,16 @@ export const chapter8Quizzes = {
   },
   q2: {
     learn: {
-      type: 'order', subject: '跨学科统一',
-      question: '八门学科是同一件事物在不同角度下的语言。请按「从底层机制到抽象本质」的层次排列。',
+      type: 'order', subject: '跨学科 · 信息与编码',
+      question: '同一份「信息」，有四层描述。请按「从物理载体到抽象本质」排序（依次点击）：',
       options: [
-        { key: 'A', text: '组成原理 · 最底层的机制' },
-        { key: 'B', text: '数据结构 · 组织万物的骨架' },
-        { key: 'C', text: '算法 · 运转的规律' },
-        { key: 'D', text: '高等数学 · 连续的极限与本质' }
+        { key: 'A', text: '信息熵：平均不确定度的度量' },
+        { key: 'B', text: '电压高低：物理层的电平' },
+        { key: 'C', text: '数据结构：信息的组织方式' },
+        { key: 'D', text: '二进制位：0 与 1 的编码' }
       ],
-      answer: ['A', 'B', 'C', 'D'], score: 30,
-      explain: '组成原理（底层）→ 数据结构（骨架）→ 算法（规律）→ 高数（连续本质），从机制到本质。'
+      answer: ['B', 'D', 'C', 'A'], score: 50,
+      explain: '电压（物理载体）→ 比特（编码）→ 数据结构（组织）→ 信息熵（本质度量），同一份信息在不同抽象层的语言。'
     },
     fun: {
       type: 'choice', subject: '源质的八种语言',
@@ -215,16 +215,16 @@ export const chapter8Quizzes = {
   },
   q3: {
     learn: {
-      type: 'choice', subject: '概念辨析 · 递归/自指',
-      question: '愚者的位格像「指向自身的结构」，一层套一层、永无止境。这种结构在计算机科学中对应什么？',
+      type: 'choice', subject: '算法 · 自指/不可判定',
+      question: '愚者的位格是「指向自身」的结构。计算理论中，与「自指导致不可判定」直接相关的问题是？',
       options: [
-        { key: 'A', text: '递归/自指（函数调用自身，结构指向自身）' },
-        { key: 'B', text: '顺序结构' },
-        { key: 'C', text: '选择结构' },
-        { key: 'D', text: '跳转结构' }
+        { key: 'A', text: '停机问题：无法判定任意程序是否终止' },
+        { key: 'B', text: '排序问题：如何把数组排成升序' },
+        { key: 'C', text: '最短路问题：如何求两点间最短路径' },
+        { key: 'D', text: '矩阵乘法：如何计算两个矩阵的乘积' }
       ],
       answer: 'A', score: 20,
-      explain: '递归/自指——函数调用自身，正如愚者位格指向自身。'
+      explain: '图灵用自指构造（假设存在判定器，再让它判定自身）证明停机问题不可判定。排序、最短路、矩阵乘法都有确定算法，属于可计算问题。'
     },
     fun: {
       type: 'choice', subject: '愚者的自指',
@@ -241,42 +241,45 @@ export const chapter8Quizzes = {
   },
   q4: {
     learn: {
-      type: 'multi', subject: '综合 · Boss 战',
+      type: 'multi', subject: '图论 · 概率 · Boss 战',
       question: '外神以「不可理解」的机制逼近，需综合运用所学看穿它。',
       score: 200,
       steps: [
         {
           type: 'choice',
-          question: '第 1 步（结构）：外神的形态不断变换，要看清它的「结构」，应抓住？',
+          question: '第 1 步（结构）：外神的触须构成一棵树。要一举切断所有触须之间的联系，应摧毁？',
           options: [
-            { key: 'A', text: '变化中不变的本质结构' },
-            { key: 'B', text: '它表面的形状' },
-            { key: 'C', text: '它发出的声音' }
+            { key: 'A', text: '割点——移除后使网络分裂的关键节点' },
+            { key: 'B', text: '任意一片叶子触须' },
+            { key: 'C', text: '最长的那条触须' },
+            { key: 'D', text: '最细的那条触须' }
           ],
-          answer: 'A', explain: '在变化中抓住不变的本质结构。'
+          answer: 'A', explain: '割点是移除后使连通分量增加的节点；在树中，摧毁核心割点能让整张触须网络解体，砍叶子则徒劳。'
         },
         {
           type: 'choice',
-          question: '第 2 步（规律）：外神的攻击看似随机，要预判它的「规律」，应？',
+          question: '第 2 步（概率）：外神每次攻击独立命中你的概率为 0.5。连续三次攻击，至少命中一次的概率是？',
           options: [
-            { key: 'A', text: '用概率与统计从表象推断本质规律' },
-            { key: 'B', text: '随机应对' },
-            { key: 'C', text: '闭眼硬扛' }
+            { key: 'A', text: '87.5%' },
+            { key: 'B', text: '50%' },
+            { key: 'C', text: '12.5%' },
+            { key: 'D', text: '150%' }
           ],
-          answer: 'A', explain: '用概率与统计从表象中推断本质规律。'
+          answer: 'A', explain: '对立事件：三次全不中 = 0.5³ = 12.5%，故至少中一次 = 1 − 0.125 = 87.5%。'
         },
         {
           type: 'choice',
-          question: '第 3 步（破解）：找到唯一正确的破解之法，本质是？',
+          question: '第 3 步（本质）：外神的力量源于「不可判定」。能真正击退它的是？',
           options: [
-            { key: 'A', text: '看穿它的本质，而非以蛮力压制' },
-            { key: 'B', text: '用更强的力量硬拼' },
-            { key: 'C', text: '拖延等待' }
+            { key: 'A', text: '证明其机制自指矛盾、不可判定，令其失去立足点' },
+            { key: 'B', text: '用更强的火力硬拼' },
+            { key: 'C', text: '召集更多人手' },
+            { key: 'D', text: '向神明祈祷' }
           ],
-          answer: 'A', explain: '看穿本质而非蛮力，外神退缩。'
+          answer: 'A', explain: '停机问题的不可判定性本身就是一种「结构真相」：看穿自指矛盾，比穷尽蛮力更接近本质。'
         }
       ],
-      explain: '结构 → 规律 → 本质，看穿而非蛮力，外神退缩。'
+      explain: '割点（结构）→ 对立事件（概率）→ 不可判定（本质），看穿而非蛮力。'
     },
     fun: {
       type: 'multi', subject: '终局决战 · 综合解谜',
@@ -319,42 +322,45 @@ export const chapter8Quizzes = {
   },
   q6: {
     learn: {
-      type: 'multi', subject: '序列 0 晋升 · 终极考核',
+      type: 'multi', subject: '终极考核 · 信息与自指',
       question: '晋升真神、继承愚者之位的终极考核。',
       score: 500,
       steps: [
         {
           type: 'choice',
-          question: '第 1 步：要继承愚者之位，需先？',
+          question: '第 1 步（信息）：8 种状态等概率出现，其信息熵是多少比特？',
           options: [
-            { key: 'A', text: '理解所有知识的统一本质' },
-            { key: 'B', text: '遗忘所有知识' },
-            { key: 'C', text: '只信一门学科' }
+            { key: 'A', text: '3' },
+            { key: 'B', text: '8' },
+            { key: 'C', text: '2' },
+            { key: 'D', text: '4' }
           ],
-          answer: 'A', explain: '愚者之路，始于理解知识的统一本质。'
+          answer: 'A', explain: '等概率 n 种状态的信息熵为 log₂n，log₂8 = 3 比特。'
         },
         {
           type: 'choice',
-          question: '第 2 步：愚者的位格是自指的，继承它意味着？',
+          question: '第 2 步（代数）：若矩阵 A 可逆且满足 A² = A，则 A 只能是？',
           options: [
-            { key: 'A', text: '成为「理解理解本身」的存在' },
-            { key: 'B', text: '变成一个点' },
-            { key: 'C', text: '失去一切' }
+            { key: 'A', text: '单位矩阵 I' },
+            { key: 'B', text: '零矩阵' },
+            { key: 'C', text: '任意对角矩阵' },
+            { key: 'D', text: '任意旋转矩阵' }
           ],
-          answer: 'A', explain: '自指位格——成为「理解理解本身」的存在。'
+          answer: 'A', explain: 'A² = A ⇒ A(A − I) = 0；A 可逆时两边左乘 A⁻¹，得 A − I = 0，即 A = I。零矩阵不可逆，故排除。'
         },
         {
           type: 'choice',
-          question: '第 3 步：登临序列 0 的最终一步是？',
+          question: '第 3 步（本质）：继承愚者之位，意味着理解「理解本身」。这在计算理论中对应？',
           options: [
-            { key: 'A', text: '与源质融为一体，成为新的愚者' },
-            { key: 'B', text: '毁掉源质' },
-            { key: 'C', text: '封印源质' }
+            { key: 'A', text: '自指与不可判定（如停机问题）' },
+            { key: 'B', text: '冒泡排序' },
+            { key: 'C', text: '哈希查表' },
+            { key: 'D', text: '随机采样' }
           ],
-          answer: 'A', explain: '与源质融为一体，登临序列 0。'
+          answer: 'A', explain: '「理解理解本身」是典型的自指结构；哥德尔与图灵都证明，足够强的自指系统必然存在不可判定的命题或问题。'
         }
       ],
-      explain: '理解统一本质 → 继承自指位格 → 融入源质，登临序列 0。'
+      explain: '信息熵（log₂n）→ 幂等可逆矩阵（只能是 I）→ 自指与不可判定。'
     },
     fun: {
       type: 'multi', subject: '愚者仪式',

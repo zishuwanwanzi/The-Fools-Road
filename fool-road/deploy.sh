@@ -16,7 +16,11 @@ TARBALL="/tmp/foolroad-server.tar.gz"
 
 echo "==> 1/5 打包后端代码"
 cd "$SRC"
-tar czf "$TARBALL" --exclude=node_modules --exclude=.env server
+# compendium.js 是 server 侧物品种子的数据源；生产机上不存在 ../src/data，
+# 必须随包放进 server/data/，否则 seed 会因 ERR_MODULE_NOT_FOUND 失败。
+mkdir -p server/data
+cp src/data/compendium.js server/data/compendium.js
+tar czf "$TARBALL" --exclude=node_modules --exclude=.env --exclude=uploads server
 
 echo "==> 2/5 构建前端"
 npm run build >/dev/null
@@ -64,6 +68,12 @@ CREATE TABLE IF NOT EXISTS question_stats (
 UPDATE users u SET nickname = u.account
 WHERE u.nickname IS NULL
   AND NOT EXISTS (SELECT 1 FROM users x WHERE x.nickname = u.account AND x.id <> u.id);
+-- 古灵阁经济系统：用户金币字段（DDL 需 postgres 权限，故在此兜底）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS coins BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS coins_frozen BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS coins_bank BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_ip VARCHAR(45);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar VARCHAR(255);
 SQL
 
 # 重启后端服务

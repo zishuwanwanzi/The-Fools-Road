@@ -2,7 +2,7 @@ import { reactive, watch } from 'vue'
 import { achievementList, abilityConfig } from '../data/achievements'
 import { buildLoot, getAscensionSet } from '../data/ascension'
 import { ritualById, RITUALS } from '../data/ritual'
-import { api, hasUserToken } from '../api'
+import { api, hasUserToken, reportTaskEvent } from '../api'
 
 const STORAGE_KEY = 'fool_road_save_v1'
 
@@ -36,6 +36,10 @@ const defaultState = {
   lossOfControl: 12,
   score: 213,
   firstScore: 213,      // 第一次作答总分（排行榜第一排序依据，只记每题首次答对，防重复刷题）
+  coins: 0,             // 古灵阁金币（钱包余额，由服务端返回后同步展示）
+  equipBonuses: {       // 装备词条加成（由服务端装备系统同步，作用于游戏数值）
+    spirit_max: 0, spirit_regen: 0, control_resist: 0, score_bonus: 0, combo_bonus: 0
+  },
   ending: null,         // 第八章结局：'A' | 'B' | 'C'（隐藏结局 C 需前七章全通）
   newspaperRead: [],    // 灰雾周报已读期号（用于源堡「灰雾深渊」入口未读红点）
   // 核心玩法系统
@@ -123,8 +127,76 @@ watch(
   }
 )
 
+// ========== 云存档 ==========
+// 上传整份游戏状态（剔除 toasts）。节流 3 秒，避免频繁写库。
+export async function syncSaveNow() {
+  if (!hasUserToken()) return false
+  try {
+    const snapshot = JSON.parse(JSON.stringify(state))
+    delete snapshot.toasts
+    await api.saveSave(snapshot, state.progress)
+    return true
+  } catch (e) {
+    console.warn('[syncSave] 云存档上传失败：', e && e.message)
+    return false
+  }
+}
+
+let saveSyncTimer = null
+watch(
+  () => JSON.stringify(state),
+  () => {
+    if (!hasUserToken()) return
+    clearTimeout(saveSyncTimer)
+    saveSyncTimer = setTimeout(syncSaveNow, 3000)
+  }
+)
+
+// 从云端拉取并覆盖本地（换设备恢复）。返回是否发生了恢复。
+export async function pullSave() {
+  try {
+    const r = await api.getSave()
+    if (r && r.save && r.save.data) {
+      const merged = { ...defaultState, ...r.save.data }
+      Object.assign(state, merged)
+      return true
+    }
+  } catch (e) {
+    console.warn('[pullSave] 云存档拉取失败：', e && e.message)
+  }
+  return false
+}
+
 // 向后兼容：补发「已读完剧情、待晋升」章节的晋升套装（旧存档无掉落记录）
 syncLoot()
+
+// ========== 装备词条加成 ==========
+// 词条加成读取（无装备时为 0，不影响既有逻辑）
+function equipBonus(key) {
+  return state.equipBonuses[key] || 0
+}
+
+// 同步装备词条加成：从服务端拉取已装备封印物的词条，汇总到 equipBonuses
+export async function refreshEquipBonuses() {
+  if (!hasUserToken()) {
+    state.equipBonuses = { ...defaultState.equipBonuses }
+    return
+  }
+  try {
+    const r = await api.equipment.list()
+    const list = (r && r.data && r.data.list) || []
+    const bonus = { ...defaultState.equipBonuses }
+    for (const art of list) {
+      if (!art.equipped) continue
+      for (const aff of art.affixes || []) {
+        if (bonus[aff.key] !== undefined) bonus[aff.key] += aff.value
+      }
+    }
+    state.equipBonuses = bonus
+  } catch {
+    /* 后端未启动或未登录时忽略，保持原加成 */
+  }
+}
 
 // progress 节点对应的路由
 export const progressRoute = {
@@ -208,28 +280,54 @@ export function resetChapterProgress(id) {
 
 // ========== 物品分发与晋升材料校验 ==========
 
-// 补发「已读完剧情、待晋升」章节的晋升套装（旧存档无掉落记录时向后兼容）
+// 补发「已读完剧情、待晋升」章节的金币奖励（旧存档无发放记录时向后兼容）
 function syncLoot() {
   if (!state.profession) return
   for (const r of RITUALS) {
     const cp = state.chapterProgress[r.id]
     if (cp && cp.storyCleared && !cp.cleared && !state.lootGranted[r.id]) {
-      const items = buildLoot(state.profession, r.to, r.id)
-      addItems(items)
       state.lootGranted[r.id] = true
+      grantChapterLoot(r.id)
     }
   }
 }
 
-// 关卡通关发放：目标序列晋升套装（魔药 + 主辅材料）+ 章节封印物
+// 章节 → 封印物映射（第一~七章各掉落一件，与服务端 equipment.js 一致）
+const CHAPTER_ARTIFACT = {
+  chapter1: 'pen', chapter2: 'doll', chapter3: 'trident', chapter4: 'painting',
+  chapter5: 'crown', chapter6: 'earth', chapter7: 'relic'
+}
+
+// 关卡通关发放：金币（古灵阁经济闭环）+ 对应封印物（可强化装备）。
+// 金币/封印物均由服务端发放、天然幂等；前端仅记录发放标记并同步余额。
 export function grantChapterLoot(chapterId) {
   if (state.lootGranted[chapterId]) return
-  const r = ritualById(chapterId)
-  if (!r) return // 第八章剧情内晋升，不发套装
-  const items = buildLoot(state.profession, r.to, chapterId)
-  addItems(items)
   state.lootGranted[chapterId] = true
-  pushToast(`晋升套装已收入背包 · 序列 ${r.to}`, 'loot')
+  if (!hasUserToken()) {
+    pushToast('未登录，通关金币奖励暂未发放', 'error')
+    return
+  }
+  api.gulingge.chapterReward(chapterId)
+    .then((r) => {
+      const d = r && r.data
+      if (d && !d.alreadyGranted) {
+        state.coins = d.balance
+        pushToast(`古灵阁入账 ${d.amount} 金币`, 'loot')
+      }
+    })
+    .catch(() => {
+      pushToast('金币发放失败，可稍后在古灵阁查看', 'error')
+    })
+
+  const artId = CHAPTER_ARTIFACT[chapterId]
+  if (artId) {
+    api.equipment.obtain(artId)
+      .then((r) => {
+        const d = r && r.data
+        if (d && !d.alreadyOwned) pushToast('获得封印物，可在源堡强化', 'loot')
+      })
+      .catch(() => {})
+  }
 }
 
 // 物品入库（按名称聚合数量）
@@ -253,6 +351,22 @@ export function checkAscension(career, seq, submittedNames) {
   const missing = required.filter((name) => !submitted.has(name))
   const wrong = (submittedNames || []).filter((name) => !required.includes(name))
   const insufficient = required.filter((name) => !(state.inventory.items[name] && state.inventory.items[name].qty >= 1))
+  const missingPotion = !submitted.has(set.potion)
+  const missingMain = set.main.some((m) => !submitted.has(m))
+  const missingAux = set.aux.some((m) => !submitted.has(m))
+  const pass = missing.length === 0 && wrong.length === 0 && insufficient.length === 0
+  return { pass, set, required, missing, wrong, insufficient, missingPotion, missingMain, missingAux }
+}
+
+// 与 checkAscension 同逻辑，但库存来自外部映射（古灵阁服务端背包）而非本地存档
+export function checkAscensionAgainst(invMap, career, seq, submittedNames) {
+  const set = getAscensionSet(career, seq)
+  if (!set) return { pass: false, reason: 'no_set', required: [], missing: [], wrong: [], insufficient: [], missingPotion: false, missingMain: false, missingAux: false }
+  const required = [set.potion, ...set.main, ...set.aux]
+  const submitted = new Set(submittedNames || [])
+  const missing = required.filter((name) => !submitted.has(name))
+  const wrong = (submittedNames || []).filter((name) => !required.includes(name))
+  const insufficient = required.filter((name) => (invMap[name] || 0) < 1)
   const missingPotion = !submitted.has(set.potion)
   const missingMain = set.main.some((m) => !submitted.has(m))
   const missingAux = set.aux.some((m) => !submitted.has(m))
@@ -294,11 +408,13 @@ export function completeAscension(id, seqTo) {
   if (firstClear) {
     state.score += 100 // 首次通关奖励
     state.firstScore += 100
+    reportScoreEvent('chapter_clear', 100, { chapterId: id })
     unlockAchievement('clear1')
     if (state.quizErrors === 0) unlockAchievement('flawless')
   }
   state.score += 500 // 晋升奖励
   state.firstScore += 500
+  reportScoreEvent('ascension', 500, { chapterId: id })
   cp.cleared = true
   cp.storyCleared = true
   state.chapterProgress[id] = cp
@@ -307,6 +423,8 @@ export function completeAscension(id, seqTo) {
   state.ascensionDone[id] = true
   state.quizErrors = 0
   state.abilityUses = 0
+  reportTaskEvent('clear_chapter', id)
+  if (seqTo != null) reportTaskEvent('ascend', String(seqTo))
 }
 
 // 晋升仪式失败：失控值 +15（可反复重试）
@@ -380,14 +498,17 @@ export function unlockAchievement(id) {
   if (!a) return false
   state.achievements.push(id)
   pushToast(`成就解锁 · ${a.name}`, 'achieve')
+  // 上报后端云同步（火后即忘，失败不阻断）
+  if (hasUserToken()) api.achievement.unlock(id).catch(() => {})
   return true
 }
 
-// 连击倍率：3 连击 ×1.2，5 连击 ×1.5
+// 连击倍率：3 连击 ×1.2，5 连击 ×1.5，装备「眷顾」词条额外加成
 export function comboMultiplier() {
-  if (state.combo >= 5) return 1.5
-  if (state.combo >= 3) return 1.2
-  return 1
+  let m = 1
+  if (state.combo >= 5) m = 1.5
+  else if (state.combo >= 3) m = 1.2
+  return m + equipBonus('combo_bonus') / 100
 }
 
 // 答错惩罚：休闲 +3，硬核 +8
@@ -445,23 +566,32 @@ export function answerCorrect(base, isFirst = false) {
   state.combo += 1
   if (state.combo > state.bestCombo) state.bestCombo = state.combo
   const mult = comboMultiplier()
-  const gain = Math.round(base * mult)
+  const gain = Math.round(base * mult * (1 + equipBonus('score_bonus') / 100))
   state.score += gain
   if (isFirst) state.firstScore += gain
-  state.spirituality = Math.min(state.spiritualityMax, state.spirituality + 6)
+  state.spirituality = Math.min(state.spiritualityMax + equipBonus('spirit_max'), state.spirituality + 6 + equipBonus('spirit_regen'))
   if (state.combo >= 3) unlockAchievement('combo3')
   if (state.combo >= 5) unlockAchievement('combo5')
   if (state.score >= 500) unlockAchievement('score500')
   unlockAchievement('first')
   recordChapterStat(true)
+  reportScoreEvent('quiz', gain, { chapterId: state.progress })
+  reportTaskEvent('answer_correct')
+  if (state.combo === 3 || state.combo === 5) reportTaskEvent('combo', String(state.combo))
   return { gain, multiplier: mult, combo: state.combo }
+}
+
+// 积分流水上报（客户端分值，服务端落审计流水；失败不阻断游戏）
+export function reportScoreEvent(eventType, points, meta) {
+  if (!hasUserToken()) return
+  api.reportScoreEvent({ eventType, points, ...(meta || {}) }).catch(() => {})
 }
 
 // 答错：连击清零，失控累积（满 100 触发失控事件）
 export function answerWrong() {
   state.combo = 0
   const penalty = wrongPenalty()
-  state.lossOfControl = Math.min(100, state.lossOfControl + penalty)
+  state.lossOfControl = Math.min(100, state.lossOfControl + Math.max(0, penalty - equipBonus('control_resist')))
   state.quizErrors += 1
   recordChapterStat(false)
   return { penalty, overloaded: state.lossOfControl >= 100 }
@@ -502,7 +632,8 @@ export function useAbility(type, isNative = false) {
 // ========== 封印室 · 错题本（封印物档案） ==========
 
 // 连续答对达到该次数即视为「已掌握」，移出待复习队列
-export const MASTERY_THRESHOLD = 2
+// 与后端 wrong_book 的 MASTERED_AT（3）保持一致，避免前后端口径不一致
+export const MASTERY_THRESHOLD = 3
 
 // 记录错题：首次答错建档，重复答错累加错误次数、掌握度归零
 export function recordWrong(payload) {

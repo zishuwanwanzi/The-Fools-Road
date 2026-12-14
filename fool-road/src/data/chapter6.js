@@ -114,15 +114,15 @@ export const chapter6Quizzes = {
   q1: {
     learn: {
       type: 'choice', subject: '数理统计 · 期望与估价',
-      question: '交易所里某些商品定价偏离真实价值。关于「期望」，下列哪一项正确？',
+      question: '交易所里某封印物估价：0.6 的概率值 120 镑、0.3 的概率值 60 镑、0.1 的概率值 0 镑。它的期望价值是多少镑？',
       options: [
-        { key: 'A', text: '期望是随机变量所有可能取值按概率加权的平均' },
-        { key: 'B', text: '期望一定等于某个具体取值' },
-        { key: 'C', text: '期望越大，方差越大' },
-        { key: 'D', text: '期望只能取整数' }
+        { key: 'A', text: '90 镑' },
+        { key: 'B', text: '72 镑' },
+        { key: 'C', text: '100 镑' },
+        { key: 'D', text: '60 镑' }
       ],
       answer: 'A', score: 20,
-      explain: '期望是随机变量的加权平均，反映长期平均价值。'
+      explain: 'E = 0.6×120 + 0.3×60 + 0.1×0 = 72 + 18 = 90 镑。72 只算了最可能的那一项，漏掉了其余概率分支。'
     },
     fun: {
       type: 'choice', subject: '线索推理',
@@ -140,9 +140,9 @@ export const chapter6Quizzes = {
   q2: {
     learn: {
       type: 'fill', subject: '概率论 · 方差/分布',
-      question: '某事件结果只有 0 或 10 两种，概率各 50%。它的方差是多少？（填数字）',
-      answer: '25', score: 50,
-      explain: '期望为 5，方差 = 0.5×(0−5)² + 0.5×(10−5)² = 25。'
+      question: '某封印物的价格 X 取 1、2、3 镑，对应概率 0.2、0.5、0.3。它的方差是多少？（填小数）',
+      answer: '0.49', score: 50,
+      explain: 'E(X) = 1×0.2 + 2×0.5 + 3×0.3 = 2.1；E(X²) = 1×0.2 + 4×0.5 + 9×0.3 = 4.9；D(X) = 4.9 − 2.1² = 0.49。'
     },
     fun: {
       type: 'fill', subject: '机关破解',
@@ -154,15 +154,15 @@ export const chapter6Quizzes = {
   q3: {
     learn: {
       type: 'choice', subject: '数理统计 · 抽样检验',
-      question: '海关每天有数万货箱，只能抽查一小部分。要最大概率揪出违禁品，最合理的做法是？',
+      question: '一批货物的真实次品率为 5%。随机抽检 20 件，至少发现 1 件次品的概率最接近？',
       options: [
-        { key: 'A', text: '随机抽样（每个货箱等概率被抽中）' },
-        { key: 'B', text: '只查第一个货箱' },
-        { key: 'C', text: '只查最上面的货箱' },
-        { key: 'D', text: '完全随机猜一个' }
+        { key: 'A', text: '64%' },
+        { key: 'B', text: '36%' },
+        { key: 'C', text: '5%' },
+        { key: 'D', text: '95%' }
       ],
       answer: 'A', score: 20,
-      explain: '随机抽样保证每个货箱被抽中的概率相等，是最公平有效的抽检方式。'
+      explain: '对立事件：20 件全合格的概率 0.95²⁰ ≈ 0.358，故至少 1 件次品 ≈ 1 − 0.358 = 64.2%。36% 恰好是「一件都没抽到」的概率，不要混淆。'
     },
     fun: {
       type: 'choice', subject: '情境选择',
@@ -180,15 +180,16 @@ export const chapter6Quizzes = {
   q4: {
     learn: {
       type: 'order', subject: '图论 · 遍历/最短路',
-      question: '雨林中开辟路径，请按「从殖民港到古代遗迹」的探索顺序，排出正确的路径步骤。',
+      question: '雨林中有 S（殖民港）、A、B、C、D（遗迹）五个节点，边权为耗时：S—A 2、S—B 5、A—B 1、A—C 7、B—C 3、B—D 8、C—D 2。用 Dijkstra 算法，各节点被「最终确定」的先后顺序是（依次点击）：',
       options: [
-        { key: 'B', text: '深入雨林' },
-        { key: 'A', text: '离开殖民港' },
-        { key: 'D', text: '抵达古代遗迹' },
-        { key: 'C', text: '找到隐秘路径' }
+        { key: 'a', text: '节点 C' },
+        { key: 'b', text: '节点 S' },
+        { key: 'c', text: '节点 D' },
+        { key: 'd', text: '节点 A' },
+        { key: 'e', text: '节点 B' }
       ],
-      answer: ['A', 'B', 'C', 'D'], score: 30,
-      explain: '离开殖民港 → 深入雨林 → 找到隐秘路径 → 抵达古代遗迹。'
+      answer: ['b', 'd', 'e', 'a', 'c'], score: 50,
+      explain: '松弛后距离：S=0，A=2，B=min(5, 2+1)=3，C=min(2+7, 3+3)=6，D=min(3+8, 6+2)=8。Dijkstra 按距离从小到大最终确定：S → A → B → C → D。'
     },
     fun: {
       type: 'order', subject: '路径规划',
@@ -211,36 +212,39 @@ export const chapter6Quizzes = {
       steps: [
         {
           type: 'choice',
-          question: '第 1 步（数理统计）：评估晋升风险时，应优先参考哪个统计量？',
+          question: '第 1 步（期望）：若 X 以 0.4、0.6 的概率取 10 与 20，E(X) 等于？',
           options: [
-            { key: 'A', text: '期望值（长期平均结果）' },
-            { key: 'B', text: '随机数' },
-            { key: 'C', text: '最大值' }
+            { key: 'A', text: '16' },
+            { key: 'B', text: '15' },
+            { key: 'C', text: '20' },
+            { key: 'D', text: '14' }
           ],
-          answer: 'A', explain: '期望值反映长期平均结果，是评估风险的首要依据。'
+          answer: 'A', explain: 'E(X) = 0.4×10 + 0.6×20 = 4 + 12 = 16。'
         },
         {
           type: 'choice',
-          question: '第 2 步（概率）：若晋升成功率仅 30%，失败则失控，应如何评估？',
+          question: '第 2 步（方差）：同一 X，D(X) 等于？',
           options: [
-            { key: 'A', text: '结合成功概率与后果权衡风险' },
-            { key: 'B', text: '无视概率' },
-            { key: 'C', text: '直接赌一把' }
+            { key: 'A', text: '24' },
+            { key: 'B', text: '16' },
+            { key: 'C', text: '20' },
+            { key: 'D', text: '36' }
           ],
-          answer: 'A', explain: '风险评估需同时考虑成功概率与失败后果。'
+          answer: 'A', explain: 'E(X²) = 0.4×100 + 0.6×400 = 280，D(X) = 280 − 16² = 24。'
         },
         {
           type: 'choice',
-          question: '第 3 步（图论）：在众多晋升路径中寻找最优解，最合适的方法是？',
+          question: '第 3 步（图论）：下列哪种图不能直接使用 Dijkstra 算法？',
           options: [
-            { key: 'A', text: '最短路 / 最优路径算法' },
-            { key: 'B', text: '随机走' },
-            { key: 'C', text: '反复走回头路' }
+            { key: 'A', text: '含负权边的图' },
+            { key: 'B', text: '有环图' },
+            { key: 'C', text: '无向图' },
+            { key: 'D', text: '稠密图' }
           ],
-          answer: 'A', explain: '寻找最优晋升路径对应图论中的最短路/最优路径算法。'
+          answer: 'A', explain: 'Dijkstra 依赖「已确定节点的距离不会再变小」，负权边会破坏这一前提，应改用 Bellman-Ford 等算法。'
         }
       ],
-      explain: '期望 → 风险权衡 → 最优路径，三科综合。'
+      explain: '期望（加权平均）→ 方差（E(X²) − E(X)²）→ 最短路（非负权前提）。'
     },
     fun: {
       type: 'multi', subject: '半神晋升仪式',

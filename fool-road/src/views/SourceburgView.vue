@@ -214,6 +214,46 @@ function onDoor(d) {
               <span class="door-name">巅峰对决</span>
               <span class="door-sub">填空选择 · 不限时 · 独自作答</span>
             </button>
+            <button class="door door-gulingge" @click="router.push('/gulingge')">
+              <span class="door-icon">◈</span>
+              <span class="door-name">古灵阁</span>
+              <span class="door-sub">金币 · 柜台 · 交易厅</span>
+            </button>
+            <button class="door" @click="router.push('/tasks')">
+              <span class="door-icon">▤</span>
+              <span class="door-name">任务簿</span>
+              <span class="door-sub">主线 · 支线 · 奖赏</span>
+            </button>
+            <button class="door" @click="router.push('/equipment')">
+              <span class="door-icon">◆</span>
+              <span class="door-name">封印物</span>
+              <span class="door-sub">强化 · 词条 · 加成</span>
+            </button>
+            <button class="door" @click="router.push('/tower')">
+              <span class="door-icon">⚔</span>
+              <span class="door-name">无尽试炼</span>
+              <span class="door-sub">爬塔 · 答题战斗</span>
+            </button>
+            <button class="door" @click="router.push('/gacha')">
+              <span class="door-icon">✦</span>
+              <span class="door-name">命运卡池</span>
+              <span class="door-sub">抽取 · 保底 · 封印物</span>
+            </button>
+            <button class="door" @click="router.push('/friends')">
+              <span class="door-icon">◈</span>
+              <span class="door-name">好友</span>
+              <span class="door-sub">结伴 · 申请 · 同行</span>
+            </button>
+            <button class="door" @click="router.push('/team')">
+              <span class="door-icon">☰</span>
+              <span class="door-name">组队刷题</span>
+              <span class="door-sub">组队 · 闯关 · 协作</span>
+            </button>
+            <button class="door" @click="router.push('/guild')">
+              <span class="door-icon">◈</span>
+              <span class="door-name">公会</span>
+              <span class="door-sub">结社 · 贡献 · 排行</span>
+            </button>
           </div>
           <div class="bars">
             <button v-for="b in bars" :key="b.name" class="bar" @click="onBar(b)">
@@ -465,6 +505,10 @@ function onDoor(d) {
 .door-peak .door-icon { color: #b78cff; text-shadow: 0 0 12px rgba(154,123,208,.7); }
 .door-peak .door-name { color: #d9c2ff; }
 .door-peak .door-sub { color: #a892d0; }
+/* 古灵阁入口：与巅峰对决同样横跨两列，暗金主题 */
+.door-gulingge { grid-column: span 2; border-color: rgba(201,164,92,.55); background: linear-gradient(180deg, rgba(201,164,92,.28), rgba(90,70,40,.28)); }
+.door-gulingge:hover { border-color: rgba(201,164,92,.85); box-shadow: 0 8px 22px rgba(0,0,0,.5), 0 0 22px rgba(201,164,92,.4); }
+.door-gulingge .door-name { color: var(--gold-bright); }
 
 .function-area { margin-top: 6px; flex-shrink: 0; }
 .doors { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }

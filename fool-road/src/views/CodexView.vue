@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useGame } from '../store/game'
+import { api, hasUserToken } from '../api'
 import {
   INSIGHTS,
   buildGraph,
@@ -101,6 +102,33 @@ const rootInsights = computed(() => {
 const selectRoot = (r) => (selectedId.value = `root:${r.key}`)
 const selectNode = (n) => (selectedId.value = n.id)
 const flawedOf = (n) => wrongInfoOf(n, game)
+
+// 建议修行路径：登录后向塞西莉亚求问「先学什么再学什么」，玩家只看到补强清单
+const myPath = ref([])
+const pathLoaded = ref(false)
+
+// 引导语：取首尾两项，串成一句愚者之谕
+const pathLead = computed(() => {
+  if (!myPath.value.length) return ''
+  const first = myPath.value[0].name
+  const last = myPath.value[myPath.value.length - 1].name
+  return first === last ? `先补强「${first}」` : `先补强「${first}」，再攻克「${last}」`
+})
+
+// 掌握度进度条与百分比文案（后端对无记录的学科默认 0.5 起步）
+const masteryWidth = (m) => `${Math.round((Number(m) || 0.5) * 100)}%`
+const masteryLabel = (m) => `${Math.round((Number(m) || 0.5) * 100)}%`
+
+onMounted(async () => {
+  if (!hasUserToken()) return
+  try {
+    const res = await api.learningPath.mine()
+    myPath.value = (res && res.data && res.data.path) || []
+    pathLoaded.value = true
+  } catch {
+    // 拉取失败（如后端未启动）时静默处理，不打扰图谱浏览
+  }
+})
 
 const back = () => router.push('/library')
 const goSeal = () => router.push('/seal-room')
@@ -291,6 +319,108 @@ const goSeal = () => router.push('/seal-room')
           </template>
         </aside>
       </div>
+
+      <section v-if="pathLoaded" class="path-panel">
+        <div class="pp-eyebrow">愚者之谕</div>
+        <h3 class="pp-title">建议修行路径</h3>
+        <template v-if="myPath.length">
+          <p class="pp-lead">愚者提示你：{{ pathLead }}。</p>
+          <div class="pp-list">
+            <div v-for="it in myPath" :key="it.kpId" class="pp-row">
+              <span class="pp-order">{{ it.order }}</span>
+              <span class="pp-name">{{ it.name }}</span>
+              <span class="pp-bar"><i :style="{ width: masteryWidth(it.mastery) }"></i></span>
+              <span class="pp-pct">{{ masteryLabel(it.mastery) }}</span>
+            </div>
+          </div>
+        </template>
+        <p v-else class="pp-empty">你已走遍八门，无需补强。</p>
+      </section>
     </div>
   </div>
 </template>
+
+<style scoped>
+.path-panel {
+  max-width: 1180px;
+  margin: 14px auto 0;
+  padding: 16px 18px 18px;
+  border-radius: 14px;
+  border: 1px solid rgba(201, 164, 92, 0.26);
+  background: linear-gradient(180deg, rgba(38, 34, 30, 0.8), rgba(27, 26, 24, 0.82));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+}
+.pp-eyebrow {
+  font-size: 9px;
+  letter-spacing: 2px;
+  color: var(--gold-dim);
+  text-transform: uppercase;
+}
+.pp-title {
+  font-size: 16px;
+  letter-spacing: 4px;
+  color: var(--gold-bright);
+  margin: 3px 0 8px;
+}
+.pp-lead {
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: var(--paper-2);
+  margin: 0 0 12px;
+}
+.pp-list { display: flex; flex-direction: column; gap: 8px; }
+.pp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(201, 164, 92, 0.16);
+  background: rgba(201, 164, 92, 0.05);
+}
+.pp-order {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--gold-bright);
+  border: 1px solid rgba(201, 164, 92, 0.45);
+}
+.pp-name {
+  flex-shrink: 0;
+  min-width: 110px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: var(--paper);
+}
+.pp-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(138, 111, 58, 0.22);
+  overflow: hidden;
+}
+.pp-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold-dim), var(--gold-bright));
+  transition: width 0.4s ease;
+}
+.pp-pct {
+  flex-shrink: 0;
+  width: 38px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--gold);
+}
+.pp-empty {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.8;
+  margin: 0;
+}
+</style>

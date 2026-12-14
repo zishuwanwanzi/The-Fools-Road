@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { query, queryOne } from '../db.js'
 import { authUser } from '../middleware/auth.js'
+import * as duel from '../services/duel.js'
 
 const router = Router()
 
@@ -14,8 +15,23 @@ router.get('/', async (req, res, next) => {
     const career = req.query.career || ''
 
     if (type === 'duel') {
-      // 巅峰对决成绩表后续在 PeakDuel 功能接入时补充，暂返回空
-      return res.json({ list: [] })
+      const conf = await duel.getActiveConfig()
+      if (!conf) return res.json({ list: [], configId: null })
+      const rows = await duel.getDuelLeaderboard(conf.id, 100)
+      const list = rows.map((r) => ({
+        id: r.id,
+        nickname: r.nickname,
+        tarotIdentity: r.tarotIdentity,
+        career: r.profession || '—',
+        sequence: null,
+        rank: Number(r.rank),
+        score: Number(r.score),
+        firstScore: Number(r.score),
+        correct: Number(r.correct),
+        total: Number(r.total),
+        elapsedMs: Number(r.elapsedMs)
+      }))
+      return res.json({ list, configId: Number(conf.id) })
     }
 
     const params = []
@@ -39,7 +55,29 @@ router.get('/me', authUser, async (req, res, next) => {
   try {
     const type = req.query.type || 'overall'
     const career = req.query.career || ''
-    if (type === 'duel') return res.json({ rank: null })
+    if (type === 'duel') {
+      const conf = await duel.getActiveConfig()
+      if (!conf) return res.json({ rank: null, entry: null })
+      const mine = await duel.getMyDuelRank(conf.id, Number(req.user.sub))
+      if (!mine) return res.json({ rank: null, entry: null })
+      const u = await queryOne(
+        'SELECT COALESCE(nickname, account) AS nickname, tarot_identity AS "tarotIdentity", profession FROM users WHERE id = $1',
+        [req.user.sub]
+      )
+      const entry = {
+        id: Number(req.user.sub),
+        nickname: u ? u.nickname : '',
+        tarotIdentity: u ? u.tarotIdentity : '',
+        career: u ? u.profession || '—' : '—',
+        sequence: null,
+        score: Number(mine.score),
+        firstScore: Number(mine.score),
+        correct: Number(mine.correct),
+        total: Number(mine.total),
+        elapsedMs: Number(mine.elapsedMs)
+      }
+      return res.json({ rank: Number(mine.rank), entry })
+    }
 
     const params = []
     let where = 'banned = FALSE'

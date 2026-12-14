@@ -1,0 +1,360 @@
+openapi: 3.0.3
+info:
+  title: 愚者之路 API
+  version: 1.0.0
+  description: >
+    《愚者之路》后端接口文档。同源部署（前端经 Nginx 反代 /api 到后端），
+    鉴权采用 Bearer JWT（玩家 role=user，管理员 role=admin）。
+    axios 之外的统一错误格式：`{ "error": "中文提示", "code": "错误码" }`。
+servers:
+  - url: http://127.0.0.1:3000
+    description: 本地开发
+
+components:
+  securitySchemes:
+    userAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    adminAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+        code: { type: string }
+    Ok:
+      type: object
+      properties:
+        ok: { type: boolean }
+
+paths:
+  /api/health:
+    get:
+      summary: 健康检查（含数据库连通性）
+      responses:
+        '200':
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  db: { type: string }
+
+  /api/auth/register:
+    post:
+      summary: 注册
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, password]
+              properties:
+                account: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: 返回 token 与用户信息 }
+        '409': { description: 账号已存在 }
+  /api/auth/login:
+    post:
+      summary: 登录（5 次失败锁 15 分钟）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account, password]
+              properties:
+                account: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: 返回 token 与用户信息 }
+        '429': { description: 锁定中 }
+  /api/auth/me:
+    get:
+      summary: 当前用户信息
+      security: [userAuth: []]
+      responses:
+        '200': { description: 用户信息 }
+  /api/auth/profile:
+    put:
+      summary: 更新资料（昵称/身份/职业/序列/积分）
+      security: [userAuth: []]
+      responses:
+        '200': { description: 更新后的用户信息 }
+  /api/auth/save:
+    get:
+      summary: 读取云存档
+      security: [userAuth: []]
+      responses:
+        '200': { description: 存档数据或 null }
+    put:
+      summary: 上传云存档（upsert）
+      security: [userAuth: []]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                progress: { type: string }
+                data: { type: object }
+      responses:
+        '200': { description: 成功 }
+  /api/auth/avatar:
+    post:
+      summary: 头像上传（base64 dataURL，≤512KB）
+      security: [userAuth: []]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data: { type: string }
+      responses:
+        '200': { description: 返回头像 URL }
+  /api/auth/question-stat:
+    post:
+      summary: 上报单题作答（全服正确率聚合）
+      security: [userAuth: []]
+      responses:
+        '200': { description: 成功 }
+  /api/auth/score-event:
+    post:
+      summary: 积分流水（审计）
+      security: [userAuth: []]
+      responses:
+        '200': { description: 成功 }
+
+  /api/admin-auth/status:
+    get:
+      summary: 管理员是否已初始化
+  /api/admin-auth/setup:
+    post:
+      summary: 首次设置管理员密码
+  /api/admin-auth/login:
+    post:
+      summary: 管理员登录
+  /api/admin-auth/change-password:
+    post:
+      summary: 修改管理员密码
+      security: [adminAuth: []]
+
+  /api/leaderboard:
+    get:
+      summary: 排行榜（overall / career / duel）
+      parameters:
+        - in: query
+          name: type
+          schema: { type: string, enum: [overall, career, duel] }
+        - in: query
+          name: career
+          schema: { type: string }
+      responses:
+        '200': { description: 榜单 }
+  /api/leaderboard/me:
+    get:
+      summary: 我的排名
+      security: [userAuth: []]
+
+  /api/announcements:
+    get:
+      summary: 已上线公告
+  /api/posts:
+    get:
+      summary: 帖子列表（可分区筛选）
+      parameters:
+        - in: query
+          name: board
+          schema: { type: string }
+    post:
+      summary: 发帖（进入待审核）
+      security: [userAuth: []]
+  /api/posts/{id}/replies:
+    get:
+      summary: 帖子的已发布回复
+    post:
+      summary: 回复（进入待审核）
+      security: [userAuth: []]
+  /api/posts/{id}/like:
+    post:
+      summary: 点赞/取消点赞
+      security: [userAuth: []]
+  /api/notifications:
+    get:
+      summary: 我的通知
+      security: [userAuth: []]
+  /api/notifications/read:
+    post:
+      summary: 标记全部已读
+      security: [userAuth: []]
+  /api/duel:
+    get:
+      summary: 当前期对决题目（不含答案）
+  /api/duel/submit:
+    post:
+      summary: 提交对决作答（服务端判分）
+      security: [userAuth: []]
+  /api/quiz/overrides:
+    get:
+      summary: 题库覆盖（管理员改题下发）
+  /api/tuning:
+    get:
+      summary: 数值配置
+
+  /api/gulingge/wallet:
+    get:
+      summary: 钱包（金币/托管/金库）
+      security: [userAuth: []]
+  /api/gulingge/inventory:
+    get:
+      summary: 背包
+      security: [userAuth: []]
+  /api/gulingge/shop/items:
+    get:
+      summary: 商店商品
+      security: [userAuth: []]
+  /api/gulingge/shop/buy:
+    post:
+      summary: 购买（幂等）
+      security: [userAuth: []]
+  /api/gulingge/shop/sell:
+    post:
+      summary: 卖给柜台（幂等）
+      security: [userAuth: []]
+  /api/gulingge/bank/deposit:
+    post:
+      summary: 金库存入
+      security: [userAuth: []]
+  /api/gulingge/bank/withdraw:
+    post:
+      summary: 金库取出
+      security: [userAuth: []]
+  /api/gulingge/bank/ledger:
+    get:
+      summary: 金币流水
+      security: [userAuth: []]
+  /api/gulingge/reward/chapter:
+    post:
+      summary: 章节通关金币奖励（幂等）
+      security: [userAuth: []]
+  /api/gulingge/ascension/requirements:
+    get:
+      summary: 晋升配方
+      security: [userAuth: []]
+  /api/gulingge/ascension/consume:
+    post:
+      summary: 晋升材料消耗（服务端权威）
+      security: [userAuth: []]
+  /api/gulingge/market/listings:
+    get:
+      summary: 交易所列表（listing/buy_order/barter/auction）
+      security: [userAuth: []]
+  /api/gulingge/market/list:
+    post:
+      summary: 挂单（托管物品，幂等）
+      security: [userAuth: []]
+  /api/gulingge/market/buy:
+    post:
+      summary: 买挂单
+      security: [userAuth: []]
+  /api/gulingge/market/cancel:
+    post:
+      summary: 撤单
+      security: [userAuth: []]
+  /api/gulingge/market/buy-order:
+    post:
+      summary: 发求购（托管金币）
+      security: [userAuth: []]
+  /api/gulingge/market/buy-order/fill:
+    post:
+      summary: 供货给求购单
+      security: [userAuth: []]
+  /api/gulingge/market/barter:
+    post:
+      summary: 发起易物
+      security: [userAuth: []]
+  /api/gulingge/market/barter/accept:
+    post:
+      summary: 接受易物
+      security: [userAuth: []]
+  /api/gulingge/market/auction:
+    post:
+      summary: 发布拍卖
+      security: [userAuth: []]
+  /api/gulingge/market/auction/bid:
+    post:
+      summary: 拍卖出价
+      security: [userAuth: []]
+  /api/gulingge/market/prices/{itemId}:
+    get:
+      summary: 行情
+      security: [userAuth: []]
+
+  /api/admin/announcements:
+    get: { summary: 公告管理 }
+    post: { summary: 新增公告, security: [{ adminAuth: [] }] }
+  /api/admin/posts:
+    get:
+      summary: 帖子审核列表
+      security: [adminAuth: []]
+  /api/admin/posts/{id}/review:
+    post:
+      summary: 审核帖子
+      security: [adminAuth: []]
+  /api/admin/replies:
+    get:
+      summary: 回复审核列表
+      security: [adminAuth: []]
+  /api/admin/replies/{id}/review:
+    post:
+      summary: 审核回复
+      security: [adminAuth: []]
+  /api/admin/duel:
+    get: { summary: 对决配置 }
+    put: { summary: 保存对决配置, security: [{ adminAuth: [] }] }
+  /api/admin/duel/results:
+    get:
+      summary: 对决成绩
+      security: [adminAuth: []]
+  /api/admin/tuning:
+    get: { summary: 数值配置 }
+    put: { summary: 更新数值配置, security: [{ adminAuth: [] }] }
+  /api/admin/bans:
+    get: { summary: 封禁列表, security: [{ adminAuth: [] }] }
+    post: { summary: 封禁, security: [{ adminAuth: [] }] }
+  /api/admin/overrides:
+    get: { summary: 题库覆盖, security: [{ adminAuth: [] }] }
+    put: { summary: 更新覆盖, security: [{ adminAuth: [] }] }
+  /api/admin/question-stats:
+    get: { summary: 题目正确率, security: [{ adminAuth: [] }] }
+  /api/admin/accounts:
+    get: { summary: 账号列表, security: [{ adminAuth: [] }] }
+  /api/admin/reset-password:
+    post: { summary: 重置密码, security: [{ adminAuth: [] }] }
+  /api/admin/risk-events:
+    get: { summary: 风控事件, security: [{ adminAuth: [] }] }
+  /api/admin/risk/config:
+    get: { summary: 风控配置, security: [{ adminAuth: [] }] }
+    put: { summary: 更新风控配置, security: [{ adminAuth: [] }] }
+  /api/admin/risk/same-ip:
+    get: { summary: 同 IP 关联, security: [{ adminAuth: [] }] }
+  /api/admin/market/trades:
+    get: { summary: 成交记录, security: [{ adminAuth: [] }] }
+  /api/admin/market/listings:
+    get: { summary: 挂单列表, security: [{ adminAuth: [] }] }
+  /api/admin/stats:
+    get: { summary: 运行统计, security: [{ adminAuth: [] }] }
+  /api/admin/audit:
+    get: { summary: 审计日志, security: [{ adminAuth: [] }] }

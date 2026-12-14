@@ -1,7 +1,8 @@
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
-import { query, queryOne } from '../db.js'
+import { query, queryOne, withTransaction } from '../db.js'
 import { signUser, authUser } from '../middleware/auth.js'
+import { requestReset, verifyReset } from '../services/passwordReset.js'
 
 const router = Router()
 
@@ -46,8 +47,8 @@ router.post('/register', async (req, res, next) => {
 
     const hash = await bcrypt.hash(password, 10)
     const row = await queryOne(
-      'INSERT INTO users (account, password_hash) VALUES ($1, $2) RETURNING *',
-      [account, hash]
+      'INSERT INTO users (account, password_hash, last_login_ip) VALUES ($1, $2, $3) RETURNING *',
+      [account, hash, req.ip]
     )
     res.json({ token: signUser(row), user: publicUser(row) })
   } catch (e) { next(e) }
@@ -76,8 +77,25 @@ router.post('/login', async (req, res, next) => {
 
     failMap.delete(account)
     if (user.banned) return res.status(403).json({ error: '该账号已被封禁' + (user.ban_reason ? '：' + user.ban_reason : '') })
-    await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id])
+    await query('UPDATE users SET last_login_at = now(), last_login_ip = $2 WHERE id = $1', [user.id, req.ip])
     res.json({ token: signUser(user), user: publicUser(user) })
+  } catch (e) { next(e) }
+})
+
+// 找回密码：发送验证码（无邮件依赖，验证码走服务端日志；开发环境返回便于调试）
+router.post('/forgot', async (req, res, next) => {
+  try {
+    const { account } = req.body || {}
+    res.json(await requestReset(null, { account }))
+  } catch (e) { next(e) }
+})
+
+// 重置密码：校验验证码并更新密码（更新走事务，保证原子）
+router.post('/reset', async (req, res, next) => {
+  try {
+    const { account, code, newPassword } = req.body || {}
+    await withTransaction((client) => verifyReset(client, { account, code, newPassword }))
+    res.json({ ok: true })
   } catch (e) { next(e) }
 })
 
@@ -87,6 +105,33 @@ router.get('/me', authUser, async (req, res, next) => {
     const user = await queryOne('SELECT * FROM users WHERE id = $1', [req.user.sub])
     if (!user) return res.status(401).json({ error: '账号不存在' })
     res.json({ user: publicUser(user) })
+  } catch (e) { next(e) }
+})
+
+// 云存档：读取整份游戏状态（换设备/清缓存后恢复）
+router.get('/save', authUser, async (req, res, next) => {
+  try {
+    const row = await queryOne('SELECT progress, data, updated_at AS "updatedAt" FROM saves WHERE user_id = $1', [req.user.sub])
+    if (!row) return res.json({ save: null })
+    res.json({ save: { progress: row.progress, data: row.data, updatedAt: row.updatedAt } })
+  } catch (e) { next(e) }
+})
+
+// 云存档：上传整份游戏状态（幂等 upsert，最后写入者生效）
+router.put('/save', authUser, async (req, res, next) => {
+  try {
+    const data = (req.body || {}).data
+    const progress = String((req.body || {}).progress || 'opening')
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+      return res.status(400).json({ error: '存档数据格式不正确', code: 'BAD_SAVE' })
+    }
+    await query(
+      `INSERT INTO saves (user_id, progress, data, updated_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (user_id) DO UPDATE SET progress = EXCLUDED.progress, data = EXCLUDED.data, updated_at = now()`,
+      [req.user.sub, progress, JSON.stringify(data)]
+    )
+    res.json({ ok: true })
   } catch (e) { next(e) }
 })
 
@@ -152,6 +197,51 @@ router.post('/question-stat', authUser, async (req, res, next) => {
       [chapterId, quizKey, m, subject || '', question || '', ok ? 1 : 0]
     )
     res.json({ ok: true })
+  } catch (e) { next(e) }
+})
+
+// 积分流水：记录一次得分事件（客户端上报分值，服务端落流水做审计）。
+// 注意：分值仍由客户端计算上报（服务端以 GREATEST 取大，见 /profile），本接口只补审计流水，
+// 使 score_events 表真正有数据、排行榜积分可追溯每次得分来源。
+router.post('/score-event', authUser, async (req, res, next) => {
+  try {
+    const { eventType, points, chapterId, quizKey, mode } = req.body || {}
+    const p = Math.max(0, Math.floor(Number(points) || 0))
+    if (p <= 0) return res.status(400).json({ error: '积分无效', code: 'BAD_POINTS' })
+    const et = String(eventType || 'quiz').slice(0, 32)
+    await query(
+      'INSERT INTO score_events (user_id, event_type, points, meta) VALUES ($1, $2, $3, $4)',
+      [req.user.sub, et, p, JSON.stringify({ chapterId: chapterId || null, quizKey: quizKey || null, mode: mode || null })]
+    )
+    res.json({ ok: true })
+  } catch (e) { next(e) }
+})
+
+// 头像上传（base64 dataURL 编码，服务端解码落盘，限制 512KB 与图片类型）
+router.post('/avatar', authUser, async (req, res, next) => {
+  try {
+    const { data } = req.body || {}
+    if (typeof data !== 'string' || !data.startsWith('data:image/')) {
+      return res.status(400).json({ error: '头像需为图片 dataURL', code: 'BAD_AVATAR' })
+    }
+    const m = data.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,(.+)$/)
+    if (!m) return res.status(400).json({ error: '仅支持 png/jpeg/webp/gif', code: 'BAD_AVATAR' })
+    const buf = Buffer.from(m[2], 'base64')
+    if (buf.length > 512 * 1024) return res.status(400).json({ error: '头像不能超过 512KB', code: 'AVATAR_TOO_LARGE' })
+
+    const ext = m[1] === 'jpeg' ? 'jpg' : m[1]
+    const filename = `avatar-${req.user.sub}-${Date.now()}.${ext}`
+    const { writeFile } = await import('node:fs/promises')
+    const { default: path } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'uploads')
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, filename), buf)
+
+    const url = `/uploads/${filename}`
+    await query('UPDATE users SET avatar=$1, updated_at=now() WHERE id=$2', [url, req.user.sub])
+    res.json({ ok: true, avatar: url })
   } catch (e) { next(e) }
 })
 

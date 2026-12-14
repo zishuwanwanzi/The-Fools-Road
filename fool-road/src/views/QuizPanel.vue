@@ -15,7 +15,8 @@ import {
 import { professions } from '../data/professions'
 import { abilityNames, abilityConfig } from '../data/achievements'
 import { chapterById } from '../data/chapters'
-import { classifySubject } from '../data/radar'
+import { classifySubject, SUBJECTS } from '../data/radar'
+import { api, hasUserToken } from '../api'
 
 const props = defineProps({
   quiz: { type: Object, required: true },
@@ -67,9 +68,34 @@ const isNativeField = computed(() => {
 
 const multNow = computed(() => comboMultiplier())
 
+// ===== 上报后端（AI 幕后学习玩家数据，火后即忘，失败不阻断答题） =====
+// 难度映射：题目分值 → IRT 难度标度（简单 -1 / 中档 0 / 难题 1）
+function difficultyOf(score) {
+  if (score <= 10) return -1
+  if (score <= 20) return 0
+  return 1
+}
+
+// 学科 key → 中文名（推荐系统按中文名聚合）
+function subjectNameOf(kpId) {
+  return SUBJECTS.find((s) => s.key === kpId)?.name || props.quiz.subject || ''
+}
+
+// 答题后上报后端：DKT 掌握度 + IRT 能力估计 + 推荐系统答题记录
+function reportAnswerToBackend(ok) {
+  if (!hasUserToken()) return
+  const kpId = classifySubject(props.quiz.subject)
+  if (!kpId) return
+  const difficulty = difficultyOf(props.quiz.score)
+  api.ai.recordMastery(kpId, ok).catch(() => {})
+  api.adaptive.answer(kpId, difficulty, ok).catch(() => {})
+  api.recommend.answer(game.progress, props.quizKey, props.mode, subjectNameOf(kpId), ok).catch(() => {})
+}
+
 function apply(ok, base) {
   const first = isFirstAttempt(game.progress, props.quizKey, props.mode)
   recordQuestionStat(game.progress, props.quizKey, props.mode, props.quiz, ok)
+  reportAnswerToBackend(ok)
   if (ok) {
     const res = answerCorrect(base, first)
     lastGain.value = res.gain
@@ -85,16 +111,28 @@ function apply(ok, base) {
 
 // 答错时写入封印室错题本（封印物档案）
 function recordMistake(myAnswer) {
+  const subject = props.quiz.subject
+  const question = isMulti.value ? curStep.value.question : props.quiz.question
+  const options = isMulti.value ? curStep.value.options : props.quiz.options
+  const answer = curAnswer.value
+  const explain = curExplain.value
+  const type = isMulti.value ? curStep.value.type : props.quiz.type
+
   recordWrong({
     chapterId: game.progress,
-    subject: props.quiz.subject,
-    question: isMulti.value ? curStep.value.question : props.quiz.question,
-    options: isMulti.value ? curStep.value.options : props.quiz.options,
-    answer: curAnswer.value,
+    subject,
+    question,
+    options,
+    answer,
     myAnswer,
-    explain: curExplain.value,
-    type: isMulti.value ? curStep.value.type : props.quiz.type
+    explain,
+    type
   })
+
+  // 后端错题本（火后即忘，失败不阻断）
+  if (hasUserToken()) {
+    api.wrongBook.record(game.progress, props.quizKey, props.mode, subject, question, options, answer, explain, type).catch(() => {})
+  }
 }
 
 function pickChoice(key) {

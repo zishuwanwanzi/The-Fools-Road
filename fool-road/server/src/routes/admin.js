@@ -2,11 +2,18 @@ import { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import { query, queryOne } from '../db.js'
 import { authAdmin } from '../middleware/auth.js'
+import { sameIpAccounts, getRiskConfig, clearRiskCache } from '../services/risk.js'
+import * as duelSvc from '../services/duel.js'
+import { getRequestStats, dbTotals } from '../middleware/logger.js'
 
 const router = Router()
 router.use(authAdmin)
 
 const PWD_RE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d!@#$%^&*]{6,}$/
+
+// 章节顺序（与前端 data/chapters.js 对齐），用于把 JSONB 存档解析成结构化视图
+const CHAPTER_ORDER = ['chapter1', 'chapter2', 'chapter3', 'chapter4', 'chapter5', 'chapter6', 'chapter7', 'chapter8']
+const SUBJECT_KEYS = ['algorithm', 'dataStructure', 'os', 'computerOrg', 'advMath', 'linearAlgebra', 'probability', 'statistics']
 
 async function audit(admin, action, detail) {
   try {
@@ -22,6 +29,69 @@ function toTs(v) {
   if (!v) return null
   const n = Number(v)
   return Number.isNaN(n) ? new Date(v) : new Date(n)
+}
+
+// 把整份游戏存档（saves.data JSONB）解析成管理者可直接阅读的结构化视图。
+// 字段结构与前端 store/game.js 的 defaultState 一一对应，切勿臆造字段。
+function summarizeSave(data) {
+  const d = data || {}
+  const cp = d.chapterProgress || {}
+  const cs = d.chapterStats || {}
+  const items = (d.inventory && d.inventory.items) || {}
+
+  const chapters = CHAPTER_ORDER.map((id) => {
+    const p = cp[id] || {}
+    const st = cs[id] || {}
+    const total = (st.correct || 0) + (st.wrong || 0)
+    return {
+      id,
+      scene: typeof p.scene === 'number' ? p.scene : 0,
+      line: typeof p.line === 'number' ? p.line : 0,
+      storyCleared: !!p.storyCleared,
+      cleared: !!p.cleared,
+      correct: st.correct || 0,
+      wrong: st.wrong || 0,
+      mastery: total ? Number(((st.correct || 0) / total).toFixed(3)) : null
+    }
+  })
+
+  const inventory = Object.entries(items).map(([name, it]) => ({
+    name,
+    qty: (it && typeof it.qty === 'number') ? it.qty : 1,
+    type: it && it.type ? it.type : '',
+    rarity: it && it.rarity ? it.rarity : '',
+    career: it && it.career ? it.career : '',
+    seq: it && it.seq != null ? it.seq : ''
+  }))
+
+  const subjectCorrect = {}
+  for (const k of SUBJECT_KEYS) subjectCorrect[k] = (d.subjectCorrect && d.subjectCorrect[k]) || 0
+
+  return {
+    progress: d.progress || '',
+    sequence: d.sequence != null ? d.sequence : null,
+    spirituality: d.spirituality != null ? d.spirituality : null,
+    spiritualityMax: d.spiritualityMax != null ? d.spiritualityMax : null,
+    lossOfControl: d.lossOfControl != null ? d.lossOfControl : null,
+    coins: d.coins != null ? d.coins : 0,
+    ending: d.ending || null,
+    combo: d.combo != null ? d.combo : 0,
+    bestCombo: d.bestCombo != null ? d.bestCombo : 0,
+    quizErrors: d.quizErrors != null ? d.quizErrors : 0,
+    remakeUsed: !!d.remakeUsed,
+    guideSeen: !!d.guideSeen,
+    prologueCleared: !!d.prologueCleared,
+    chapters,
+    clearedCount: chapters.filter((c) => c.cleared).length,
+    storyClearedCount: chapters.filter((c) => c.storyCleared).length,
+    achievements: Array.isArray(d.achievements) ? d.achievements : [],
+    wrongBook: Array.isArray(d.wrongBook) ? d.wrongBook : [],
+    ascensionDone: d.ascensionDone || {},
+    lootGranted: d.lootGranted || {},
+    newspaperRead: Array.isArray(d.newspaperRead) ? d.newspaperRead : [],
+    subjectCorrect,
+    inventory
+  }
 }
 
 // ---------- 公告 ----------
@@ -73,7 +143,37 @@ router.post('/posts/:id/review', async (req, res, next) => {
     const { status, remark } = req.body || {}
     if (!['published', 'rejected', 'deleted'].includes(status)) return res.status(400).json({ error: '无效状态' })
     await query('UPDATE posts SET status=$1, review_remark=$2, reviewed_at=now() WHERE id=$3', [status, remark || null, req.params.id])
+    // 通知发帖人审核结果
+    if (status === 'published' || status === 'rejected') {
+      const post = await queryOne('SELECT user_id FROM posts WHERE id=$1', [req.params.id])
+      if (post && post.user_id) {
+        await query('INSERT INTO notifications (user_id, kind, post_id, content) VALUES ($1,$2,$3,$4)',
+          [post.user_id, 'reviewed', req.params.id, status === 'published' ? '你的帖子已通过审核' : '你的帖子未通过审核'])
+      }
+    }
     await audit(req.admin, '社区审核', { id: req.params.id, status })
+    res.json({ ok: true })
+  } catch (e) { next(e) }
+})
+
+// 回复审核
+router.get('/replies', async (req, res, next) => {
+  try {
+    const list = await query(
+      `SELECT r.id, r.post_id AS "postId", r.account, r.nickname, r.content, r.status,
+              r.review_remark AS "reviewRemark", r.created_at AS "createdAt"
+       FROM post_replies r ORDER BY r.created_at DESC LIMIT 200`
+    )
+    res.json({ list })
+  } catch (e) { next(e) }
+})
+
+router.post('/replies/:id/review', async (req, res, next) => {
+  try {
+    const { status, remark } = req.body || {}
+    if (!['published', 'rejected', 'deleted'].includes(status)) return res.status(400).json({ error: '无效状态' })
+    await query('UPDATE post_replies SET status=$1, review_remark=$2, reviewed_at=now() WHERE id=$3', [status, remark || null, req.params.id])
+    await audit(req.admin, '回复审核', { id: req.params.id, status })
     res.json({ ok: true })
   } catch (e) { next(e) }
 })
@@ -106,6 +206,20 @@ router.put('/duel', async (req, res, next) => {
     }
     await audit(req.admin, '巅峰对决', { status, count: questions.length })
     res.json({ ok: true })
+  } catch (e) { next(e) }
+})
+
+// 对决成绩：按当前最新一期（或指定 configId）列出全部作答记录
+router.get('/duel/results', async (req, res, next) => {
+  try {
+    let configId = Number(req.query.configId)
+    if (!Number.isInteger(configId) || configId <= 0) {
+      const conf = await queryOne('SELECT id FROM duel_configs ORDER BY id DESC LIMIT 1')
+      if (!conf) return res.json({ list: [], configId: null })
+      configId = Number(conf.id)
+    }
+    const list = await duelSvc.listResults(configId)
+    res.json({ list, configId })
   } catch (e) { next(e) }
 })
 
@@ -217,6 +331,59 @@ router.get('/accounts', async (req, res, next) => {
   } catch (e) { next(e) }
 })
 
+// ---------- 玩家档案：全量游戏进度（管理者查看玩家具体游戏信息） ----------
+
+// 玩家列表：账号 + 个人资料 + 云端存档摘要（当前进度节点 / 结局 / 章节接触与通关数）
+router.get('/players', async (req, res, next) => {
+  try {
+    const list = await query(
+      `SELECT u.id, u.account, u.nickname,
+              u.modern_identity AS "modernIdentity",
+              u.tarot_identity AS "tarotIdentity",
+              u.profession, u.mode, u.difficulty, u.sequence,
+              u.score, u.first_score AS "firstScore", u.coins::int AS coins,
+              u.banned, u.ban_reason AS "banReason",
+              u.last_login_at AS "lastLoginAt",
+              u.created_at AS "createdAt",
+              s.progress AS "saveProgress",
+              s.updated_at AS "saveUpdatedAt",
+              COALESCE(s.data->>'ending', '') AS ending,
+              COALESCE((SELECT count(*) FROM jsonb_object_keys(COALESCE(s.data->'chapterProgress', '{}'::jsonb))), 0)::int AS "chaptersTouched",
+              COALESCE((SELECT count(*) FROM jsonb_object_keys(COALESCE(s.data->'chapterProgress', '{}'::jsonb)) k
+                        WHERE COALESCE(s.data->'chapterProgress'->k->>'cleared', 'false') = 'true'), 0)::int AS "chaptersCleared"
+       FROM users u
+       LEFT JOIN saves s ON s.user_id = u.id
+       ORDER BY u.created_at DESC LIMIT 500`
+    )
+    res.json({ list })
+  } catch (e) { next(e) }
+})
+
+// 单玩家完整存档：user 资料 + 结构化摘要（章节/掌握度/背包/成就/错题本/学科）+ 原始 data
+router.get('/players/:id/save', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    if (!Number.isInteger(id)) return res.status(400).json({ error: '无效的玩家 id' })
+    const user = await queryOne(
+      `SELECT id, account, nickname,
+              modern_identity AS "modernIdentity",
+              tarot_identity AS "tarotIdentity",
+              profession, mode, difficulty, sequence,
+              score, first_score AS "firstScore", coins::int AS coins,
+              banned, ban_reason AS "banReason",
+              last_login_at AS "lastLoginAt",
+              created_at AS "createdAt"
+       FROM users WHERE id = $1`, [id]
+    )
+    if (!user) return res.status(404).json({ error: '玩家不存在' })
+    const s = await queryOne(
+      'SELECT progress, data, updated_at AS "updatedAt" FROM saves WHERE user_id = $1', [id]
+    )
+    const save = s ? { progress: s.progress, updatedAt: s.updatedAt, summary: summarizeSave(s.data), raw: s.data } : null
+    res.json({ user, save })
+  } catch (e) { next(e) }
+})
+
 router.post('/reset-password', async (req, res, next) => {
   try {
     const { account, password } = req.body || {}
@@ -233,6 +400,98 @@ router.post('/reset-password', async (req, res, next) => {
 router.get('/audit', async (req, res, next) => {
   try {
     const list = await query('SELECT id, admin_id AS "adminId", action, detail, created_at AS "createdAt" FROM audit_logs ORDER BY created_at DESC LIMIT 500')
+    res.json({ list })
+  } catch (e) { next(e) }
+})
+
+// ---------- 运行统计 ----------
+router.get('/stats', async (req, res, next) => {
+  try {
+    const totals = await dbTotals()
+    const requests = getRequestStats()
+    res.json({ totals, requests })
+  } catch (e) { next(e) }
+})
+
+// ---------- 风控事件 ----------
+router.get('/risk-events', async (req, res, next) => {
+  try {
+    const list = await query(
+      `SELECT r.id, r.user_id AS "userId", COALESCE(u.account, '') AS account, r.kind, r.detail, r.created_at AS "createdAt"
+       FROM risk_events r LEFT JOIN users u ON u.id = r.user_id
+       ORDER BY r.created_at DESC LIMIT 500`
+    )
+    res.json({ list })
+  } catch (e) { next(e) }
+})
+
+router.get('/risk/same-ip', async (req, res, next) => {
+  try {
+    const userId = Number(req.query.userId)
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: '缺少 userId' })
+    const list = await sameIpAccounts(userId)
+    res.json({ list })
+  } catch (e) { next(e) }
+})
+
+// 风控配置读写
+router.get('/risk/config', async (req, res, next) => {
+  try {
+    const cfg = await getRiskConfig()
+    res.json({ config: cfg })
+  } catch (e) { next(e) }
+})
+
+router.put('/risk/config', async (req, res, next) => {
+  try {
+    const b = req.body || {}
+    const keys = ['minSequence', 'dailyTradeLimit', 'dailyAmountLimit', 'priceDeviation', 'ledgerSpikeThreshold']
+    const next = {}
+    for (const k of keys) {
+      const v = Number(b[k])
+      if (b[k] !== undefined && Number.isFinite(v)) next[k] = Math.floor(v)
+    }
+    if (!Object.keys(next).length) return res.status(400).json({ error: '无有效配置项' })
+    await query(
+      `INSERT INTO admin_config (key, value) VALUES ('market_risk', $1)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify(next)]
+    )
+    clearRiskCache()
+    await audit(req.admin, '更新风控配置', next)
+    res.json({ config: await getRiskConfig() })
+  } catch (e) { next(e) }
+})
+
+// 交易监控：成交记录
+router.get('/market/trades', async (req, res, next) => {
+  try {
+    const list = await query(
+      `SELECT t.id, t.item_id AS "itemId", i.name, t.quantity, t.price, t.fee, t.created_at AS "createdAt",
+              COALESCE(b.account, '') AS buyer, COALESCE(s.account, '') AS seller
+       FROM market_trades t
+       JOIN items i ON i.item_id = t.item_id
+       LEFT JOIN users b ON b.id = t.buyer_id
+       LEFT JOIN users s ON s.id = t.seller_id
+       ORDER BY t.created_at DESC LIMIT 200`
+    )
+    res.json({ list })
+  } catch (e) { next(e) }
+})
+
+// 交易监控：挂单列表（含各状态）
+router.get('/market/listings', async (req, res, next) => {
+  try {
+    const list = await query(
+      `SELECT l.id, l.type, l.item_id AS "itemId", i.name, l.quantity, l.price, l.status,
+              l.want_item_id AS "wantItemId", wi.name AS "wantItemName",
+              l.expire_at AS "expireAt", l.created_at AS "createdAt", COALESCE(u.account, '') AS seller
+       FROM market_listings l
+       JOIN items i ON i.item_id = l.item_id
+       LEFT JOIN items wi ON wi.item_id = l.want_item_id
+       LEFT JOIN users u ON u.id = l.seller_id
+       ORDER BY l.created_at DESC LIMIT 200`
+    )
     res.json({ list })
   } catch (e) { next(e) }
 })

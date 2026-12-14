@@ -8,16 +8,20 @@ export const careerNames = professions.map((p) => p.name)
 const tarotByName = Object.fromEntries(tarotList.map((t) => [t.name, t]))
 
 // 后端返回 profession / tarotIdentity，映射为模板使用的 career / avatar
+// 对决榜额外带 correct / total / elapsedMs，且没有 sequence
 function decorate(p, i) {
   return {
     id: p.id,
     nickname: p.nickname,
     avatar: (tarotByName[p.tarotIdentity] || {}).img || '',
-    career: p.profession,
+    career: p.profession || p.career || '—',
     sequence: p.sequence,
     score: p.score,
     firstScore: p.firstScore,
-    rank: i + 1
+    correct: p.correct,
+    total: p.total,
+    elapsedMs: p.elapsedMs,
+    rank: p.rank || i + 1
   }
 }
 

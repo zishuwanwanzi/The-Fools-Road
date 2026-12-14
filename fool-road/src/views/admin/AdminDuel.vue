@@ -1,11 +1,21 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { getDuelConfig, saveDuelConfig } from '../../data/admin'
+import { getDuelConfig, saveDuelConfig, getDuelResults } from '../../data/admin'
 
 const cfg = ref({ questions: [], status: 'draft', endAt: null })
 
+// 成绩记录（服务端判分，按最新一期）
+const results = ref([])
+async function loadResults() {
+  try {
+    const r = await getDuelResults()
+    results.value = r.list || []
+  } catch { results.value = [] }
+}
+
 onMounted(async () => {
   try { cfg.value = await getDuelConfig() } catch { /* 保留默认空配置 */ }
+  await loadResults()
 })
 
 const editing = ref(null)
@@ -78,6 +88,10 @@ async function setEndAt(e) {
 }
 
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN') : '长期有效')
+const fmtTime = (ms) => {
+  const t = Math.floor((Number(ms) || 0) / 1000)
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`
+}
 </script>
 
 <template>
@@ -133,6 +147,33 @@ const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN') : '长期有效')
         </table>
       </div>
       <div v-else class="adm-empty">暂无命题题目，点击「添加题目」开始命题</div>
+    </div>
+
+    <!-- 成绩记录 -->
+    <div class="adm-card">
+      <div class="adm-toolbar">
+        <span class="adm-card-title" style="margin: 0">作答成绩</span>
+        <div class="adm-grow"></div>
+        <span class="adm-hint">共 {{ results.length }} 条（同一玩家多次作答全部保留，榜单取其最好一次）</span>
+        <button class="adm-btn" @click="loadResults">刷新</button>
+      </div>
+      <div v-if="results.length">
+        <table class="adm-table">
+          <thead>
+            <tr><th>时间</th><th>玩家</th><th>得分</th><th>答对</th><th>用时</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in results" :key="r.id">
+              <td class="num" style="white-space: nowrap">{{ fmt(r.createdAt) }}</td>
+              <td style="white-space: nowrap">{{ r.nickname || r.account || r.userId }}</td>
+              <td class="num">{{ r.score }}</td>
+              <td class="num">{{ r.correct }} / {{ r.total }}</td>
+              <td class="num">{{ fmtTime(r.elapsedMs) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="adm-empty">暂无作答成绩</div>
     </div>
 
     <!-- 题目编辑弹窗 -->

@@ -115,17 +115,17 @@ export const chapter4Quizzes = {
   q1: {
     learn: {
       type: 'choice',
-      subject: '组成原理',
-      question: '蒸汽机总厂的流水线层层嵌套、环环相扣，每个零件在精确位置完成精确动作。计算机中「流水线」技术的核心思想是？',
+      subject: '组成原理 · 流水线',
+      question: '总厂的传送带分 5 道工序，每道工序耗时 1 个时间单位。按流水线方式加工 100 个零件，从第一个零件进入到最后一个完成，共需多少个时间单位？',
       options: [
-        { key: 'A', text: '让多条指令的不同阶段重叠执行，提高吞吐率' },
-        { key: 'B', text: '让机器放慢运转' },
-        { key: 'C', text: '一次只执行一条指令' },
-        { key: 'D', text: '让零件随机流转' }
+        { key: 'A', text: '104' },
+        { key: 'B', text: '100' },
+        { key: 'C', text: '105' },
+        { key: 'D', text: '500' }
       ],
       answer: 'A',
       score: 20,
-      explain: '流水线把指令执行拆成多个阶段并重叠执行，提高吞吐率，正如工厂流水线并行加工零件。'
+      explain: '流水线总时间 = 装满流水线的 k 拍 + 之后每拍产出一个，共 k + (n − 1) = 5 + 99 = 104。若逐件串行加工则需 5×100 = 500。'
     },
     fun: {
       type: 'choice',
@@ -145,17 +145,17 @@ export const chapter4Quizzes = {
   q2: {
     learn: {
       type: 'choice',
-      subject: '编码与解码',
-      question: '你截获的电报是点与划（摩尔斯码）。把「文字」转换为「点划序列」的过程，在计算机中称为？',
+      subject: '组成原理 · 编码',
+      question: '截获的电报只用点（·）和划（−）两种符号，码长限定为 1 到 4 位。这种编码最多能表示多少个不同码字？',
       options: [
-        { key: 'A', text: '编码' },
-        { key: 'B', text: '排序' },
-        { key: 'C', text: '哈希' },
-        { key: 'D', text: '查找' }
+        { key: 'A', text: '30 个' },
+        { key: 'B', text: '16 个' },
+        { key: 'C', text: '32 个' },
+        { key: 'D', text: '8 个' }
       ],
       answer: 'A',
       score: 20,
-      explain: '文字 ↔ 点划的转换即「编码 / 解码」，摩尔斯码就是一种编码方案。'
+      explain: '长度为 i 的码字有 2ⁱ 个，故总数 = 2 + 4 + 8 + 16 = 30。32 是 5 位码字的总数（2⁵），不能把「最多 4 位」当成「恰好 4 位」。'
     },
     fun: {
       type: 'choice',
@@ -175,17 +175,17 @@ export const chapter4Quizzes = {
   q3: {
     learn: {
       type: 'order',
-      subject: '算法 · 最优流程',
-      question: '罗塞尔遗产的线索卡顺序错乱。请按「时间与逻辑脉络」排序，梳理出遗产指向的终点。',
+      subject: '算法 · 贪心',
+      question: '装船时按「单位重量价值从高到低」挑选货物（价值密度贪心）。四箱货物：甲 重 4 值 6、乙 重 2 值 5、丙 重 5 值 15、丁 重 1 值 2。依次点击挑选顺序：',
       options: [
-        { key: 'C', text: '带来电报' },
-        { key: 'A', text: '带来蒸汽机' },
-        { key: 'D', text: '指向地下实验室' },
-        { key: 'B', text: '带来铁路' }
+        { key: 'A', text: '甲（重 4 · 值 6）' },
+        { key: 'B', text: '乙（重 2 · 值 5）' },
+        { key: 'C', text: '丙（重 5 · 值 15）' },
+        { key: 'D', text: '丁（重 1 · 值 2）' }
       ],
-      answer: ['A', 'B', 'C', 'D'],
-      score: 30,
-      explain: '蒸汽机 → 铁路 → 电报 → 最终指向地下实验室，这正是罗塞尔遗产的脉络。'
+      answer: ['C', 'B', 'D', 'A'],
+      score: 20,
+      explain: '单位价值：丙 3 > 乙 2.5 > 丁 2 > 甲 1.5。注意价值密度贪心只给出流程顺序，并不保证 0-1 背包最优（前一题已见反例）。'
     },
     fun: {
       type: 'order',
@@ -206,10 +206,10 @@ export const chapter4Quizzes = {
     learn: {
       type: 'fill',
       subject: '高等数学 · 傅里叶',
-      question: '傅里叶级数把周期信号分解为基波与各次谐波。若某成分的频率是基频的 3 倍，它被称为第几谐波？（填数字）',
-      answer: '3',
+      question: '歌剧院旋律的基频为 50 Hz，某段诡异和声混入了它的第 5 次谐波。该谐波的频率是多少 Hz？（填数字）',
+      answer: '250',
       score: 50,
-      explain: '频率为基频的 n 倍即第 n 次谐波，3 倍即第 3 次谐波。'
+      explain: '第 n 次谐波频率 = n × 基频 = 5 × 50 = 250 Hz。若填 50 或 5，是把「谐波次数」误当频率。'
     },
     fun: {
       type: 'choice',
@@ -235,42 +235,42 @@ export const chapter4Quizzes = {
       steps: [
         {
           type: 'choice',
-          question: '第 1 步（组成原理）：地下实验室的精密仪器层层嵌套、流水线式协作，最接近计算机的哪项技术？',
+          question: '第 1 步（组成原理）：5 段流水线、每段 1 拍，连续执行 20 条指令，共需多少拍？',
           options: [
-            { key: 'A', text: '流水线并行处理' },
-            { key: 'B', text: '随机存取' },
-            { key: 'C', text: '冒泡排序' },
-            { key: 'D', text: '哈希映射' }
+            { key: 'A', text: '24 拍' },
+            { key: 'B', text: '25 拍' },
+            { key: 'C', text: '20 拍' },
+            { key: 'D', text: '100 拍' }
           ],
           answer: 'A',
-          explain: '层层嵌套、并行协作对应「流水线并行处理」。'
+          explain: '总拍数 = k + (n − 1) = 5 + 19 = 24。'
         },
         {
           type: 'choice',
-          question: '第 2 步（编码/算法）：要还原罗塞尔手稿密文中的真相，应先？',
+          question: '第 2 步（编码）：8 位补码能表示的最小整数是？',
           options: [
-            { key: 'A', text: '解码密文，再按逻辑脉络梳理线索' },
-            { key: 'B', text: '直接丢弃手稿' },
-            { key: 'C', text: '只看封面' },
-            { key: 'D', text: '随机翻一页' }
+            { key: 'A', text: '−128' },
+            { key: 'B', text: '−127' },
+            { key: 'C', text: '0' },
+            { key: 'D', text: '−255' }
           ],
           answer: 'A',
-          explain: '先解码、再按脉络梳理，才是还原真相的正确流程。'
+          explain: '8 位补码范围为 −2⁷ ~ 2⁷ − 1，即 −128 ~ 127。−255 是一字节「原码全 1」的误读。'
         },
         {
           type: 'choice',
-          question: '第 3 步（高数）：从实验室残留的振动/信号中提取隐藏规律，最适合的数学工具是？',
+          question: '第 3 步（傅里叶）：某信号最高频率为 300 Hz，按采样定理，最低采样频率应为？',
           options: [
-            { key: 'A', text: '傅里叶分析（频域分解）' },
-            { key: 'B', text: '简单四则运算' },
-            { key: 'C', text: '数数' },
-            { key: 'D', text: '猜测' }
+            { key: 'A', text: '600 Hz' },
+            { key: 'B', text: '300 Hz' },
+            { key: 'C', text: '150 Hz' },
+            { key: 'D', text: '1200 Hz' }
           ],
           answer: 'A',
-          explain: '把复杂信号分解为谐波，正是傅里叶分析的用途。'
+          explain: '采样频率须大于信号最高频率的 2 倍（奈奎斯特速率），即至少 600 Hz，否则频谱混叠。'
         }
       ],
-      explain: '三科综合：流水线（组成原理）→ 解码与脉络（算法）→ 傅里叶（高数）。'
+      explain: '流水线（k + n − 1）→ 补码范围 → 采样定理（2f_max）。'
     },
     fun: {
       type: 'multi',

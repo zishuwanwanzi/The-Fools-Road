@@ -8,6 +8,7 @@ const game = useGame()
 
 const nickname = ref(game.nickname || '')
 const error = ref('')
+const submitting = ref(false)
 
 const SENSITIVE = ['管理员', '官方', 'gm', 'admin', '外神', '愚者']
 
@@ -28,7 +29,9 @@ function check() {
 }
 
 function confirm() {
+  if (submitting.value) return
   if (!check()) return
+  submitting.value = true
   game.nickname = nickname.value.trim()
   game.progress = 'modern'
   // 先让玩家进入游戏，昵称同步放到后台静默进行：成功则云端可见，
@@ -59,8 +62,8 @@ function confirm() {
           <p>· 全服唯一 · 30 天内可改名一次</p>
         </div>
 
-        <button class="btn btn-primary btn-block" style="margin-top: 20px" @click="confirm" :disabled="!lengthOk || !charsOk">
-          确 认
+        <button class="btn btn-primary btn-block" style="margin-top: 20px" @click="confirm" :disabled="submitting || !lengthOk || !charsOk">
+          {{ submitting ? '处理中…' : '确 认' }}
         </button>
       </div>
     </div>

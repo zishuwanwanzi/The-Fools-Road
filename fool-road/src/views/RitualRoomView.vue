@@ -1,9 +1,10 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  useGame, completeAscension, failAscension, doTransfer, doRemake, chapterMastery, pushToast, checkAscension, consumeItems, resetChapterProgress
+  useGame, completeAscension, failAscension, doTransfer, doRemake, chapterMastery, pushToast, checkAscensionAgainst, resetChapterProgress
 } from '../store/game'
+import { api, hasUserToken } from '../api'
 import { getAscensionSet, getDistractors } from '../data/ascension'
 import { RITUALS, getRitualQuiz } from '../data/ritual'
 import { professions } from '../data/professions'
@@ -47,6 +48,8 @@ const fx = ref('')
 
 // ===== 晋升材料提交校验 =====
 const submitting = ref(false)     // 是否处于材料提交阶段
+const finalizing = ref(false)     // 晋升仪式结算中（防重复提交 + 结算 loading）
+const loadingInv = ref(false)     // 正在读取古灵阁背包材料
 const submitMode = ref('')        // 玩家选择的目标模式（learn / fun）
 const selected = ref([])          // 已勾选的候选材料名
 const checkResult = ref(null)     // 最近一次校验结果
@@ -55,8 +58,25 @@ const distractors = ref([])       // 本次提交的干扰材料名（非晋升�
 
 // 本次晋升目标套装（魔药 + 主辅材料）
 const targetSet = computed(() => (pendingRitual.value ? getAscensionSet(game.profession, pendingRitual.value.to) : null))
+// 古灵阁服务端背包（材料真实来源）；离线时降级到本地背包
+const serverInv = ref([])
+const invMap = computed(() => Object.fromEntries(serverInv.value.map((i) => [i.name, i.quantity])))
+async function loadServerInv() {
+  if (!hasUserToken()) return
+  try {
+    const r = await api.gulingge.inventory()
+    serverInv.value = r.data.list || []
+  } catch { /* 离线降级：本地背包 */ }
+}
 // 背包中可提交的物品（魔药 + 材料，封印物不参与晋升）
-const invSubmitItems = computed(() => Object.values(game.inventory.items).filter((i) => i.type === 'potion' || i.type === 'material'))
+const invSubmitItems = computed(() => {
+  if (serverInv.value.length || hasUserToken()) {
+    return serverInv.value
+      .filter((i) => i.category === 'potion' || i.category === 'material')
+      .map((i) => ({ name: i.name, type: i.category, role: null, qty: i.quantity }))
+  }
+  return Object.values(game.inventory.items).filter((i) => i.type === 'potion' || i.type === 'material')
+})
 
 // 候选材料池：背包真实材料 + 4 个干扰项（选项数多于正确答案，考验分辨）
 const candidateItems = computed(() => {
@@ -80,12 +100,15 @@ const failHints = computed(() => {
 })
 
 // 进入材料提交阶段（先校验材料，再进入仪式）
-function start(m) {
+async function start(m) {
   if (!ready.value) return
   submitMode.value = m
   submitting.value = true
   selected.value = []
   checkResult.value = null
+  loadingInv.value = true
+  await loadServerInv()
+  loadingInv.value = false
   distractors.value = pendingRitual.value ? getDistractors(game.profession, pendingRitual.value.to, 4, invSubmitItems.value.map((it) => it.name)) : []
 }
 
@@ -105,7 +128,7 @@ function toggleSelect(name) {
 
 function submitMaterials() {
   if (!pendingRitual.value) return
-  const res = checkAscension(game.profession, pendingRitual.value.to, selected.value)
+  const res = checkAscensionAgainst(invMap.value, game.profession, pendingRitual.value.to, selected.value)
   checkResult.value = res
   if (res.pass) {
     pendingRequired.value = res.required // 校验通过，晋升成功时统一扣除
@@ -143,17 +166,36 @@ function next() {
   }
   stepIndex.value += 1; picked.value = ''; stepResult.value = null
   if (stepIndex.value >= quiz.value.steps.length) {
-    consumeItems(pendingRequired.value) // 晋升成功，扣除已提交材料
+    finishAscension()
+  }
+}
+
+// 晋升成功：扣除材料（服务端权威）+ 完成晋升
+async function finishAscension() {
+  if (finalizing.value) return
+  finalizing.value = true
+  try {
+    if (hasUserToken()) {
+      await api.gulingge.ascensionConsume(game.profession, activeRitual.value.to)
+    }
     completeAscension(activeRitual.value.id, activeRitual.value.to)
     finished.value = true; success.value = true
     fx.value = 'ascend'
     setTimeout(() => { if (fx.value === 'ascend') fx.value = '' }, 2600)
+  } catch (e) {
+    pushToast('材料扣除失败：' + ((e && e.message) || '请确认已在古灵阁购齐材料'), 'error')
+    // 退回最后一步，补齐材料后重新提交，避免卡在结算态
+    stepIndex.value = Math.max(0, (quiz.value ? quiz.value.steps.length : 1) - 1)
+    picked.value = ''
+    stepResult.value = null
+  } finally {
+    finalizing.value = false
   }
 }
 function reset() {
   mode.value = ''; quiz.value = null; activeRitual.value = null; stepIndex.value = 0; picked.value = ''
   stepResult.value = null; finished.value = false; success.value = false; fx.value = ''
-  submitting.value = false; submitMode.value = ''; selected.value = []; checkResult.value = null; pendingRequired.value = []; distractors.value = []
+  submitting.value = false; finalizing.value = false; loadingInv.value = false; submitMode.value = ''; selected.value = []; checkResult.value = null; pendingRequired.value = []; distractors.value = []
 }
 
 const transferTarget = ref('')
@@ -191,6 +233,26 @@ function confirmRemake() {
 
 const currentProf = computed(() => professions.find((p) => p.name === game.profession) || professions[0])
 const currentTarot = computed(() => tarotList.find((t) => t.name === game.tarotIdentity))
+
+// ===== 愚者洞察 · 八门学科掌握度（后端 DKT 洞察，仅作晋升参考，不参与晋升判定） =====
+const subjectMastery = ref([])
+const masteryLoaded = ref(false)
+onMounted(async () => {
+  if (!hasUserToken()) return
+  try {
+    const r = await api.ai.mastery()
+    subjectMastery.value = r.data.mastery || []
+    masteryLoaded.value = true
+  } catch { /* 未登录 / 后端不可用：静默，不打扰晋升 */ }
+})
+// 掌握度转百分比（0.5 起步，避免空进度条失真）
+function subjectPercent(m) {
+  const v = Number(m) || 0.5
+  return Math.round(Math.max(0.5, Math.min(1, v)) * 100)
+}
+function subjectStrong(s) {
+  return (Number(s.mastery) || 0) >= THRESHOLD
+}
 </script>
 
 <template>
@@ -253,7 +315,8 @@ const currentTarot = computed(() => tarotList.find((t) => t.name === game.tarotI
           <!-- 候选材料：背包真实材料 + 干扰项 -->
           <div class="pick-list">
             <p class="pick-title">勾选本次晋升所需（可多选，选项含干扰项）</p>
-            <div v-if="candidateItems.length" class="pick-grid">
+            <div v-if="loadingInv" class="pick-empty">灰雾翻涌，正在读取背包中的材料……</div>
+            <div v-else-if="candidateItems.length" class="pick-grid">
               <button v-for="it in candidateItems" :key="it.name" class="pick-item"
                 :class="{ on: selected.includes(it.name) }" @click="toggleSelect(it.name)">
                 <span class="pick-icon">{{ it.icon }}</span>
@@ -292,6 +355,24 @@ const currentTarot = computed(() => tarotList.find((t) => t.name === game.tarotI
             <span>本章掌握度 {{ masteryPercent }}%</span>
             <em>{{ ready ? '（已达标）' : '（需 ≥ ' + Math.round(THRESHOLD * 100) + '%）' }}</em>
           </div>
+
+          <!-- 愚者洞察 · 八门学科掌握度（仅展示，晋升仍以本章掌握度为准） -->
+          <div v-if="masteryLoaded" class="subject-insight">
+            <div class="insight-title">
+              <h4>愚者洞察 · 八门学科</h4>
+              <p>灰雾低语，为你指明尚未纯熟的途径</p>
+            </div>
+            <div class="subject-grid">
+              <div v-for="s in subjectMastery" :key="s.kpId" class="subject-item" :class="{ strong: subjectStrong(s) }">
+                <div class="subject-head">
+                  <span class="subject-name">{{ s.name }}</span>
+                  <span class="subject-pct">{{ subjectPercent(s.mastery) }}%</span>
+                </div>
+                <div class="subject-bar"><i :style="{ width: subjectPercent(s.mastery) + '%' }"></i></div>
+              </div>
+            </div>
+          </div>
+
           <div v-if="!ready" class="mastery-warn">
             <p>掌握度不足，建议前往封印室（错题本）复习本章知识点，或重打本章剧情提升掌握度。</p>
             <button class="btn-ghost" @click="replayChapter">重打本章复习</button>
@@ -301,6 +382,11 @@ const currentTarot = computed(() => tarotList.find((t) => t.name === game.tarotI
             <button class="mode-btn" :disabled="!ready" @click="start('learn')"><b>学习模式</b><span>晋升综合题 · 多步推导</span></button>
             <button class="mode-btn" :disabled="!ready" @click="start('fun')"><b>娱乐模式</b><span>仪式步骤 · 按序解谜</span></button>
           </div>
+        </div>
+
+        <div v-else-if="finalizing" class="ritual-empty">
+          <div class="empty-mark">✦</div>
+          <p>灰雾翻涌，正在举行晋升仪式……</p>
         </div>
 
         <div v-else-if="!finished" class="quiz">
@@ -577,4 +663,20 @@ const currentTarot = computed(() => tarotList.find((t) => t.name === game.tarotI
 .fx-enter-active { transition: opacity .35s ease; }
 .fx-leave-active { transition: opacity .5s ease; }
 .fx-enter-from, .fx-leave-to { opacity: 0; }
+
+/* 愚者洞察 · 八门学科掌握度（仅作晋升参考，不参与判定） */
+.subject-insight { max-width: 640px; margin: 16px auto 0; padding: 16px 18px; text-align: left; border: 1px solid rgba(90,122,154,.35); border-radius: 12px; background: radial-gradient(circle at 50% 0%, rgba(90,122,154,.12), transparent 60%), rgba(20,19,26,.5); }
+.insight-title { text-align: center; margin-bottom: 14px; }
+.insight-title h4 { margin: 0 0 4px; font-size: 15px; letter-spacing: 3px; color: var(--spirit); }
+.insight-title p { margin: 0; font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+.subject-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; }
+.subject-item { padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(138,138,146,.18); background: rgba(138,138,146,.04); }
+.subject-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.subject-name { font-size: 12px; color: var(--muted-light); letter-spacing: 1px; }
+.subject-pct { font-size: 11px; color: var(--muted); }
+.subject-bar { height: 6px; border-radius: 3px; background: rgba(138,138,146,.2); overflow: hidden; }
+.subject-bar i { display: block; height: 100%; background: #c96; transition: width .3s ease; }
+.subject-item.strong .subject-bar i { background: var(--gold); }
+.subject-item.strong .subject-pct { color: var(--gold-bright); }
+.subject-item.strong .subject-name { color: var(--paper); }
 </style>

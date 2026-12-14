@@ -1,8 +1,8 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchLeaderboard, fetchMyRank, careerNames } from '../data/leaderboard'
-import { getCurrentUser } from '../api'
+import { api, getCurrentUser } from '../api'
 
 const router = useRouter()
 const currentUser = getCurrentUser()
@@ -16,19 +16,83 @@ const myRank = ref(null)
 const myEntry = ref(null)
 const loading = ref(false)
 
+// 赛季切换：null 表示当前实时榜，有值表示查看某历史赛季的结算快照
+const seasons = ref([]) // 赛季列表，当前赛季放最前并标记 isCurrent
+const currentSeasonId = ref(null)
+
+// 是否为历史赛季快照榜（对决榜不参与赛季，始终走实时榜）
+const isSeasonSnapshot = computed(() => tab.value !== 'duel' && currentSeasonId.value != null)
+
+// 顶部展示的当前选中赛季名
+const seasonLabel = computed(() => {
+  if (isSeasonSnapshot.value) {
+    const s = seasons.value.find((x) => x.id === currentSeasonId.value)
+    return s ? s.name : ''
+  }
+  const cur = seasons.value.find((x) => x.isCurrent)
+  return cur ? cur.name : '当前赛季'
+})
+
+// 下拉里的历史赛季（排除当前赛季，当前赛季由「当前赛季」选项承载）
+const historicalSeasons = computed(() => seasons.value.filter((s) => !s.isCurrent))
+
+// 拉取赛季列表：当前赛季放最前并标注 isCurrent；后端未启动/未登录则静默降级为实时榜
+onMounted(async () => {
+  try {
+    const [{ season: current }, { list: all }] = await Promise.all([
+      api.season.current(),
+      api.season.list()
+    ])
+    const curId = current ? current.id : null
+    seasons.value = (all || [])
+      .map((s) => ({ id: s.id, name: s.name, isCurrent: s.id === curId }))
+      .sort((a, b) => (b.isCurrent ? 1 : 0) - (a.isCurrent ? 1 : 0))
+  } catch (e) {
+    // 后端未启动 / 未登录：保持 seasons 为空，榜单继续走实时接口
+    seasons.value = []
+  }
+})
+
+// 历史赛季快照行 → 榜单行（快照无塔罗身份/头像，用占位符展示）
+function decorateSeason(p, i) {
+  return {
+    id: p.id,
+    nickname: p.nickname,
+    avatar: '',
+    career: p.profession || '—',
+    sequence: p.sequence,
+    score: Number(p.score) || 0,
+    firstScore: Number(p.firstScore) || 0,
+    rank: p.rank || i + 1
+  }
+}
+
 async function load() {
   loading.value = true
   try {
-    list.value = await fetchLeaderboard(type.value, career.value)
-    const mine = await fetchMyRank(type.value, career.value)
-    myRank.value = mine.rank
-    myEntry.value = mine.entry
-    // 新玩家（尚未通关、首答分低、可能排在前 100 之外）也固定显示在榜单末尾，
-    // 保证刚开始玩的玩家同样能在排行榜上看到自己。
-    if (mine.entry && !list.value.some((p) => p.id === mine.entry.id)) {
-      list.value = [...list.value, { ...mine.entry, rank: mine.rank }]
+    if (isSeasonSnapshot.value) {
+      // 历史赛季：读结算快照，快照无「我的排名」接口
+      const data = await api.season.leaderboard(
+        currentSeasonId.value,
+        tab.value === 'career' ? 'career' : 'overall',
+        career.value
+      )
+      list.value = (data.list || []).map(decorateSeason)
+      myRank.value = null
+      myEntry.value = null
+    } else {
+      list.value = await fetchLeaderboard(type.value, career.value)
+      const mine = await fetchMyRank(type.value, career.value)
+      myRank.value = mine.rank
+      myEntry.value = mine.entry
+      // 新玩家（尚未通关、首答分低、可能排在前 100 之外）也固定显示在榜单末尾，
+      // 保证刚开始玩的玩家同样能在排行榜上看到自己。
+      if (mine.entry && !list.value.some((p) => p.id === mine.entry.id)) {
+        list.value = [...list.value, { ...mine.entry, rank: mine.rank }]
+      }
     }
   } catch (e) {
+    // 历史赛季切换失败也静默回退为实时榜的空态，不报错
     list.value = []
     myRank.value = null
     myEntry.value = null
@@ -37,7 +101,7 @@ async function load() {
   }
 }
 
-watch([tab, career], load, { immediate: true })
+watch([tab, career, currentSeasonId], load, { immediate: true })
 
 const rankMark = ['Ⅰ', 'Ⅱ', 'Ⅲ']
 
@@ -51,6 +115,13 @@ function progressText(seq) {
 
 const profile = ref(null)
 function openProfile(p) { profile.value = p }
+
+function fmtDuelTime(ms) {
+  const total = Math.floor((Number(ms) || 0) / 1000)
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
 </script>
 
 <template>
@@ -62,6 +133,15 @@ function openProfile(p) { profile.value = p }
       <h1 class="lb-title"><i>◉</i> 灰雾榜单 <i>◉</i></h1>
       <span class="lb-sub">第五纪 · 1350年 · 按首次作答总分排行</span>
     </header>
+
+    <div class="lb-season">
+      <span class="lb-season-label">赛季</span>
+      <span class="lb-season-name">{{ seasonLabel }}</span>
+      <select v-model="currentSeasonId" class="lb-season-select">
+        <option :value="null">当前赛季</option>
+        <option v-for="s in historicalSeasons" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </select>
+    </div>
 
     <div class="lb-tabs">
       <button class="lb-tab" :class="{ active: tab === 'overall' }" @click="tab = 'overall'">积分总榜</button>
@@ -92,18 +172,26 @@ function openProfile(p) { profile.value = p }
           <i v-else>◈</i>
         </span>
         <span class="lb-name">{{ p.nickname }}<em v-if="currentUser && p.id === currentUser.id"> · 你</em></span>
-        <span class="lb-career-name">{{ p.career }} · 序列{{ p.sequence }}</span>
-        <span class="lb-progress" :class="{ fresh: p.sequence >= 9, done: p.sequence <= 1 }">{{ progressText(p.sequence) }}</span>
-        <span class="lb-score">{{ p.firstScore }} <em>分</em><i class="lb-total">总 {{ p.score }}</i></span>
+        <template v-if="tab === 'duel'">
+          <span class="lb-career-name">{{ p.career }}</span>
+          <span class="lb-progress">答对 {{ p.correct }} / {{ p.total }}</span>
+          <span class="lb-score">{{ p.score }} <em>分</em><i class="lb-total">用时 {{ fmtDuelTime(p.elapsedMs) }}</i></span>
+        </template>
+        <template v-else>
+          <span class="lb-career-name">{{ p.career }} · 序列{{ p.sequence }}</span>
+          <span class="lb-progress" :class="{ fresh: p.sequence >= 9, done: p.sequence <= 1 }">{{ progressText(p.sequence) }}</span>
+          <span class="lb-score">{{ p.firstScore }} <em>分</em><i class="lb-total">总 {{ p.score }}</i></span>
+        </template>
       </button>
-      <div v-if="!list.length" class="lb-empty">此途径暂无上榜者 · 灰雾依旧平静</div>
+      <div v-if="!list.length" class="lb-empty">{{ tab === 'duel' ? '本期对决暂无成绩 · 前往源堡参加' : '此途径暂无上榜者 · 灰雾依旧平静' }}</div>
     </div>
 
-    <footer class="lb-mine">
+    <footer v-if="!isSeasonSnapshot" class="lb-mine">
       <template v-if="myEntry">
         <span class="mine-mark">{{ myRank && myRank <= 3 ? rankMark[myRank - 1] : myRank }}</span>
         <span class="mine-name">我的排名 · {{ myEntry.nickname }}</span>
-        <span class="mine-meta">{{ myEntry.career }} · 序列{{ myEntry.sequence }} · {{ progressText(myEntry.sequence) }}</span>
+        <span v-if="tab === 'duel'" class="mine-meta">{{ myEntry.career }} · 答对 {{ myEntry.correct }}/{{ myEntry.total }} · 用时 {{ fmtDuelTime(myEntry.elapsedMs) }}</span>
+        <span v-else class="mine-meta">{{ myEntry.career }} · 序列{{ myEntry.sequence }} · {{ progressText(myEntry.sequence) }}</span>
         <span class="mine-score">{{ myEntry.firstScore }} 分</span>
       </template>
       <template v-else>
@@ -152,6 +240,20 @@ function openProfile(p) { profile.value = p }
 .lb-title { font-size: 20px; color: var(--gold-bright); letter-spacing: 5px; }
 .lb-title i { font-style: normal; color: var(--gold); font-size: 15px; }
 .lb-sub { font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+
+.lb-season {
+  position: relative; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 10px 16px 0; flex-wrap: wrap;
+}
+.lb-season-label { font-size: 12px; color: var(--muted); letter-spacing: 2px; }
+.lb-season-name { font-size: 13px; color: var(--gold-bright); letter-spacing: 1px; }
+.lb-season-select {
+  padding: 5px 10px; font-size: 13px; letter-spacing: 1px; color: var(--paper);
+  background: #232027; border: 1px solid rgba(201,164,92,.4); border-radius: 8px;
+  cursor: pointer; transition: border-color .18s ease, box-shadow .18s ease;
+}
+.lb-season-select:hover, .lb-season-select:focus { border-color: var(--gold); box-shadow: 0 0 12px rgba(201,164,92,.2); outline: none; }
+.lb-season-select option { background: #232027; color: var(--paper); }
 
 .lb-tabs {
   position: relative; z-index: 2; display: flex; gap: 6px; padding: 10px 16px 0;

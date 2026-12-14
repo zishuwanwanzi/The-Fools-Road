@@ -1,16 +1,86 @@
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useGame, reviewWrong, MASTERY_THRESHOLD } from '../store/game'
+import { api, hasUserToken } from '../api'
 
 const router = useRouter()
 const game = useGame()
 
 const tab = ref('pending') // pending（待复习）/ mastered（已掌握）
 
-const pending = computed(() => game.wrongBook.filter((w) => !w.mastered))
-const mastered = computed(() => game.wrongBook.filter((w) => w.mastered))
+// 后端错题本（渐进对接）：登录且拉到数据时优先展示后端，否则退回本地存档
+const remoteCards = ref([])
+const remoteLoaded = ref(false)
+
+// 到期需复习的错题数与最薄弱学科（登录时并行拉取，失败静默）
+const dueCount = ref(0)
+const weakList = ref([])
+
+// 统一卡片唯一标识：本地错题用 key（subject||question），后端卡片用 chapterId||quizKey||mode
+function cardKey(w) {
+  return w.key || `${w.chapterId || ''}||${w.quizKey || ''}||${w.mode || ''}`
+}
+
+// 后端卡片 → 页面统一形状（沿用本地字段名，key 由 quizKey 拼出，复用现有渲染与判分逻辑）
+function toCardShape(card) {
+  return {
+    key: `${card.chapterId || ''}||${card.quizKey || ''}||${card.mode || ''}`,
+    subject: card.subject || '未分类',
+    question: card.question || '',
+    options: card.options || [],
+    answer: card.answer,
+    explain: card.explain || '',
+    type: card.type || 'choice',
+    wrongCount: card.wrongCount ?? 1,
+    mastery: card.mastery ?? 0,
+    mastered: !!card.mastered,
+    chapterId: card.chapterId || '',
+    quizKey: card.quizKey || '',
+    mode: card.mode || ''
+  }
+}
+
+onMounted(async () => {
+  if (!hasUserToken()) return
+  try {
+    const res = await api.wrongBook.list()
+    const cards = res?.data?.cards || []
+    remoteCards.value = cards.map(toCardShape)
+  } catch {
+    // 后端未启动或接口异常：静默退回本地错题本
+    remoteCards.value = []
+  } finally {
+    remoteLoaded.value = true
+  }
+  // 到期复习 + 推荐补强：并行拉取，各自失败静默，不影响错题本展示
+  const [dueRes, weakRes] = await Promise.allSettled([
+    api.wrongBook.due(),
+    api.recommend.weak()
+  ])
+  if (dueRes.status === 'fulfilled') dueCount.value = (dueRes.value?.data?.cards || []).length
+  if (weakRes.status === 'fulfilled') weakList.value = weakRes.value?.data?.list || []
+})
+
+// 展示来源：登录且拉到后端错题 → 后端；否则本地（渐进对接，不破坏老玩家）
+const source = computed(() => {
+  if (hasUserToken() && remoteLoaded.value && remoteCards.value.length) return remoteCards.value
+  return game.wrongBook
+})
+
+const pending = computed(() => source.value.filter((w) => !w.mastered))
+const mastered = computed(() => source.value.filter((w) => w.mastered))
 const list = computed(() => (tab.value === 'pending' ? pending.value : mastered.value))
+
+// 推荐补强一句话：未接触（rate=null）标注「尚未涉猎」
+const recommendText = computed(() => {
+  if (!weakList.value.length) return ''
+  const names = weakList.value.map((w) => {
+    const n = w.name || w.subject || '未知学科'
+    return w.rate === null ? `${n}（尚未涉猎）` : n
+  })
+  return `可优先补强「${names.join('」「')}」`
+})
 
 // 当前展开重做的题目 key；同一时刻只展开一道
 const openKey = ref(null)
@@ -19,17 +89,19 @@ const openKey = ref(null)
 const attempts = reactive({})
 
 function stateFor(w) {
-  if (!attempts[w.key]) {
-    attempts[w.key] = { picked: '', revealed: false, correct: false, fill: '', orderPicked: [] }
+  const k = cardKey(w)
+  if (!attempts[k]) {
+    attempts[k] = { picked: '', revealed: false, correct: false, fill: '', orderPicked: [] }
   }
-  return attempts[w.key]
+  return attempts[k]
 }
 
 function toggle(w) {
-  if (openKey.value === w.key) {
+  const k = cardKey(w)
+  if (openKey.value === k) {
     openKey.value = null
   } else {
-    openKey.value = w.key
+    openKey.value = k
     resetAttempt(w)
   }
 }
@@ -50,6 +122,12 @@ function answerText(w, key) {
   return w.options.find((o) => o.key === key)?.text || key
 }
 
+// 登录时把复习结果同步到后端错题本（火后即忘，失败不阻断本地判分）
+function syncReviewRemote(w, correct) {
+  if (!hasUserToken() || !w.chapterId || !w.quizKey) return
+  api.wrongBook.review(w.chapterId, w.quizKey, w.mode, correct).catch(() => {})
+}
+
 // choice：点选判对错
 function pick(w, key) {
   const s = stateFor(w)
@@ -57,7 +135,8 @@ function pick(w, key) {
   s.picked = key
   s.revealed = true
   s.correct = key === w.answer
-  reviewWrong(w.key, s.correct)
+  reviewWrong(cardKey(w), s.correct)
+  syncReviewRemote(w, s.correct)
 }
 
 // fill：输入判对错
@@ -66,7 +145,8 @@ function submitFill(w) {
   if (s.revealed || !s.fill.trim()) return
   s.revealed = true
   s.correct = s.fill.trim() === String(w.answer)
-  reviewWrong(w.key, s.correct)
+  reviewWrong(cardKey(w), s.correct)
+  syncReviewRemote(w, s.correct)
 }
 
 // order：点选排序后判对错
@@ -82,7 +162,8 @@ function submitOrder(w) {
   if (s.orderPicked.length !== w.answer.length) return
   s.revealed = true
   s.correct = s.orderPicked.every((k, i) => k === w.answer[i])
-  reviewWrong(w.key, s.correct)
+  reviewWrong(cardKey(w), s.correct)
+  syncReviewRemote(w, s.correct)
 }
 
 function retry(w) {
@@ -126,6 +207,12 @@ function back() {
     </header>
 
     <div class="sr-body">
+      <!-- 到期复习提示 -->
+      <div v-if="dueCount > 0" class="sr-due">灰雾翻涌，{{ dueCount }} 道封印物已到复苏之期，等待降服。</div>
+
+      <!-- 推荐补强 -->
+      <div v-if="weakList.length" class="sr-hint"><span class="sr-hint-label">愚者低语</span>{{ recommendText }}</div>
+
       <!-- 统计与切换 -->
       <div class="sr-top">
         <div class="sr-stat">
@@ -137,7 +224,7 @@ function back() {
           <div class="sr-stat-label">已掌握</div>
         </div>
         <div class="sr-stat">
-          <div class="sr-stat-num">{{ game.wrongBook.length }}</div>
+          <div class="sr-stat-num">{{ source.length }}</div>
           <div class="sr-stat-label">档案总数</div>
         </div>
       </div>
@@ -160,7 +247,7 @@ function back() {
 
       <!-- 错题列表 -->
       <div class="sr-list">
-        <div v-for="w in list" :key="w.key" class="sr-card" :class="{ mastered: w.mastered }">
+        <div v-for="w in list" :key="cardKey(w)" class="sr-card" :class="{ mastered: w.mastered }">
           <div class="sr-card-head" @click="toggle(w)">
             <div class="sr-card-top">
               <span class="sr-tag">{{ w.subject }}</span>
@@ -170,12 +257,12 @@ function back() {
             <div class="sr-meta">
               <span class="sr-count">封印 {{ w.wrongCount }} 次</span>
               <span class="sr-mastery">掌握 {{ w.mastery }} / {{ MASTERY_THRESHOLD }}</span>
-              <span class="sr-arrow">{{ openKey === w.key ? '收起' : '重做 / 回顾' }}</span>
+              <span class="sr-arrow">{{ openKey === cardKey(w) ? '收起' : '重做 / 回顾' }}</span>
             </div>
           </div>
 
           <!-- 重做区 -->
-          <div v-if="openKey === w.key" class="sr-review">
+          <div v-if="openKey === cardKey(w)" class="sr-review">
             <!-- choice -->
             <div v-if="!isFill(w) && !isOrder(w)" class="sr-options">
               <button
@@ -264,6 +351,30 @@ function back() {
   overflow-y: auto;
   padding: 12px 28px 32px;
 }
+.sr-due {
+  max-width: 760px;
+  margin: 0 auto 12px;
+  padding: 11px 14px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: #d08d8d;
+  border: 1px solid rgba(138, 58, 58, 0.55);
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(138, 58, 58, 0.16), rgba(138, 58, 58, 0.05));
+  box-shadow: inset 0 0 18px rgba(138, 58, 58, 0.12);
+}
+.sr-hint {
+  max-width: 760px;
+  margin: 0 auto 14px;
+  padding: 11px 14px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: var(--paper);
+  border: 1px solid var(--gold-dim);
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(201, 164, 92, 0.1), rgba(201, 164, 92, 0.02));
+}
+.sr-hint-label { color: var(--gold-bright); margin-right: 6px; font-weight: 600; }
 .sr-top {
   max-width: 760px;
   margin: 0 auto 16px;

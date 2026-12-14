@@ -11,6 +11,9 @@ import AdminAnnounce from './admin/AdminAnnounce.vue'
 import AdminDuel from './admin/AdminDuel.vue'
 import AdminSettings from './admin/AdminSettings.vue'
 import AdminAudit from './admin/AdminAudit.vue'
+import AdminRisk from './admin/AdminRisk.vue'
+import AdminMarket from './admin/AdminMarket.vue'
+import AdminPlayers from './admin/AdminPlayers.vue'
 
 const router = useRouter()
 const active = ref('dashboard')
@@ -18,11 +21,14 @@ const activeComp = shallowRef(AdminDashboard)
 
 const modules = [
   { key: 'dashboard', label: '数据总览', icon: '▦', comp: AdminDashboard },
+  { key: 'players', label: '玩家档案', icon: '◎', comp: AdminPlayers },
   { key: 'analysis', label: '学习分析', icon: '◈', comp: AdminAnalysis },
   { key: 'questions', label: '题库管理', icon: '✎', comp: AdminQuestions },
   { key: 'community', label: '社区审核', icon: '◉', comp: AdminCommunity },
   { key: 'announce', label: '公告发布', icon: '▤', comp: AdminAnnounce },
   { key: 'duel', label: '巅峰对决', icon: '⚔', comp: AdminDuel },
+  { key: 'market', label: '交易监控', icon: '◈', comp: AdminMarket },
+  { key: 'risk', label: '风控中心', icon: '⛨', comp: AdminRisk },
   { key: 'settings', label: '数值配置', icon: '⚙', comp: AdminSettings },
   { key: 'audit', label: '审计日志', icon: '☰', comp: AdminAudit }
 ]

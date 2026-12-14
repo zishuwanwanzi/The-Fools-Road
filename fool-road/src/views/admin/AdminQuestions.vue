@@ -50,7 +50,7 @@ function openEdit(row) {
   }
 }
 
-function saveEdit() {
+async function saveEdit() {
   if (!editing.value) return
   const base = editing.value.quiz
   const updated = { ...base, question: form.value.question, subject: form.value.subject, explain: form.value.explain }
@@ -66,13 +66,13 @@ function saveEdit() {
       }).filter((o) => o.key)
     }
   }
-  setQuestionOverride(editing.value.chapterId, editing.value.quizKey, editing.value.mode, updated)
+  await setQuestionOverride(editing.value.chapterId, editing.value.quizKey, editing.value.mode, updated)
   overrides.value = getOverrides()
   editing.value = null
 }
 
-function restore(row) {
-  removeQuestionOverride(row.chapterId, row.quizKey, row.mode)
+async function restore(row) {
+  await removeQuestionOverride(row.chapterId, row.quizKey, row.mode)
   overrides.value = getOverrides()
 }
 </script>
