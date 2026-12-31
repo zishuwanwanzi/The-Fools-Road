@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useGame } from '../store/game'
 import { chapters, chapterById } from '../data/chapters'
-import { buildLoot } from '../data/ascension'
+import { buildLoot, chapterCoinReward } from '../data/ascension'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,10 +36,13 @@ const pendingAscension = computed(() => {
   return !!cp?.storyCleared && !cp?.cleared
 })
 
-// 本章掉落收获（第一~七章：魔药 + 主辅材料 + 封印物；第八章剧情内晋升，不发套装）
+// 本章实际发放的收获（古灵阁经济闭环）：通关金币 + 对应封印物。
+// 晋升魔药与材料不再随通关掉落，需前往古灵阁柜台购买，这里不再把材料列为「已收入背包」。
+const coinReward = computed(() => chapterCoinReward(chapter.value?.id))
 const loot = computed(() => {
   if (!chapter.value || chapter.value.id === 'chapter8') return []
   return buildLoot(game.profession, chapter.value.seqTo, chapter.value.id)
+    .filter((it) => it.type === 'artifact')
 })
 
 function lootIcon(it) {
@@ -99,17 +102,26 @@ function back() {
         <span class="seq-num to">序列 {{ chapter.seqTo }}</span>
       </div>
 
-      <!-- 本章收获 -->
-      <div v-if="loot.length" class="loot">
-        <div class="loot-title">✦ 本章收获 · 已收入背包</div>
+      <!-- 本章收获：金币 + 封印物（材料需到古灵阁购买） -->
+      <div v-if="coinReward || loot.length" class="loot">
+        <div class="loot-title">✦ 本章收获 · 已入账</div>
         <div class="loot-grid">
+          <div v-if="coinReward" class="loot-item">
+            <span class="loot-icon">◉</span>
+            <span class="loot-name">古灵阁金币</span>
+            <span class="loot-tag">+{{ coinReward }}</span>
+          </div>
           <div v-for="it in loot" :key="it.name" class="loot-item">
             <span class="loot-icon">{{ lootIcon(it) }}</span>
             <span class="loot-name">{{ it.name }}</span>
             <span class="loot-tag">{{ lootLabel(it) }}</span>
           </div>
         </div>
-        <button class="loot-open" @click="router.push('/inventory')">查看背包 →</button>
+        <p v-if="pendingAscension" class="loot-tip">晋升魔药与材料不随剧情掉落，请查阅藏书室「途径全典」后在古灵阁柜台购买。</p>
+        <div class="loot-links">
+          <button v-if="pendingAscension" class="loot-open" @click="router.push('/gulingge')">前往古灵阁 →</button>
+          <button class="loot-open" @click="router.push('/inventory')">查看背包 →</button>
+        </div>
       </div>
 
       <div class="clear-meta">
@@ -165,6 +177,8 @@ function back() {
 .loot-icon { flex-shrink: 0; font-size: 14px; color: var(--gold-bright); }
 .loot-name { flex: 1; text-align: left; font-size: 12px; color: var(--paper); line-height: 1.4; }
 .loot-tag { flex-shrink: 0; font-size: 10px; color: var(--muted-light); padding: 1px 7px; border: 1px solid rgba(201,164,92,.4); border-radius: 9px; }
+.loot-tip { margin: 10px 2px 0; font-size: 11px; line-height: 1.6; color: var(--muted); text-align: left; }
+.loot-links { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .loot-open { margin-top: 10px; font-size: 12px; letter-spacing: 2px; color: var(--gold-bright); padding: 6px 14px; border: 1px solid rgba(201,164,92,.5); border-radius: 16px; background: rgba(201,164,92,.1); cursor: pointer; transition: background .18s ease, transform .18s ease; }
 .loot-open:hover { background: rgba(201,164,92,.2); transform: translateY(-2px); }
 

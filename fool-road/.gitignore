@@ -5,4 +5,4 @@ dist
 server/.env
 server/uploads
 # 部署时由 deploy.sh 从 src/data 复制，避免数据副本进版本库
-server/data/compendium.js
+server/data/

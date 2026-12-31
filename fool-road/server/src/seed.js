@@ -145,6 +145,13 @@ export async function runSeed() {
     )
   }
 
+  // 清理已不在当前配方中的旧商品：compendium 调整后残留的旧物品（含旧晋升材料）会混入
+  // 晋升配方与商店，导致服务端要求消耗玩家永远买不到的旧材料。
+  const shopIds = shop.map((it) => it.item_id)
+  if (shopIds.length) {
+    await query('DELETE FROM shop_items WHERE NOT (item_id = ANY($1::text[]))', [shopIds])
+  }
+
   // 风控配置默认值（交易所序列门槛 / 单日限额 / 价格偏离 / 暴涨阈值）
   await query(
     `INSERT INTO admin_config (key, value) VALUES

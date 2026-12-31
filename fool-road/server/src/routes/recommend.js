@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { authUser } from '../middleware/auth.js'
 import * as recommend from '../services/recommend.js'
+import { similarQuestions } from '../services/similar.js'
 
 const router = Router()
 router.use(authUser)
@@ -25,8 +26,8 @@ router.get('/questions', async (req, res, next) => {
   try {
     const subject = String((req.query || {}).subject || '').trim()
     if (!subject) return res.status(400).json({ error: '缺少 subject 参数', code: 'BAD_SUBJECT' })
-    const limit = Number((req.query || {}).limit) > 0 ? Number((req.query || {}).limit) : 5
-    const list = await recommend.recommendQuestions(DEFAULT_DB, { userId: uid(req), subject, limit })
+    const limit = Number((req.query || {}).limit) > 0 ? Number((req.query || {}).limit) : 10
+    const list = await recommend.recommendPracticeQuestions(DEFAULT_DB, { userId: uid(req), subject, limit })
     res.json({ ok: true, data: { list } })
   } catch (e) { next(e) }
 })
@@ -45,6 +46,22 @@ router.post('/answer', async (req, res, next) => {
       correct: !!correct
     })
     res.json({ ok: true })
+  } catch (e) { next(e) }
+})
+
+// 相似题推荐（TF-IDF + 余弦相似度）：从玩家错题本中找与指定错题最相似的其它题
+router.get('/similar', async (req, res, next) => {
+  try {
+    const q = req.query || {}
+    const chapterId = String(q.chapterId || '').trim()
+    const quizKey = String(q.quizKey || '').trim()
+    const mode = String(q.mode || '').trim()
+    if (!chapterId || !quizKey || !mode) {
+      return res.status(400).json({ error: '缺少 chapterId / quizKey / mode', code: 'BAD_QUERY' })
+    }
+    const limit = Number(q.limit) > 0 ? Number(q.limit) : 5
+    const list = await similarQuestions(DEFAULT_DB, { userId: uid(req), chapterId, quizKey, mode, limit })
+    res.json({ ok: true, data: { list } })
   } catch (e) { next(e) }
 })
 

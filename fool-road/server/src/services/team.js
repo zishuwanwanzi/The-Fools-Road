@@ -50,10 +50,54 @@ export async function myTeam(userId) {
   return { ...team, members }
 }
 
-// 退出队伍
+// 可加入的队伍列表（玩家搜索/浏览队伍用）：只返回状态为 active 的队伍，
+// 支持按队伍名模糊搜索；每支队伍带会长名与当前人数，供前端展示与加入。
+export async function listTeams(db = { query }, { q = '', limit = 20 } = {}) {
+  const kw = String(q || '').trim().slice(0, 64)
+  const lim = Math.max(1, Math.min(50, Math.floor(Number(limit)) || 20))
+  const params = []
+  let where = "t.status = 'active'"
+  if (kw) {
+    params.push(`%${kw}%`)
+    where += ` AND t.name ILIKE $${params.length}`
+  }
+  params.push(lim)
+  const r = await db.query(
+    `SELECT t.id, t.name, t.status, t.created_at AS "createdAt",
+            COALESCE(u.nickname, u.account) AS leader,
+            (SELECT count(*) FROM team_members tm WHERE tm.team_id = t.id)::int AS "memberCount"
+     FROM teams t
+     JOIN users u ON u.id = t.leader_id
+     WHERE ${where}
+     ORDER BY t.created_at DESC, t.id DESC
+     LIMIT $${params.length}`,
+    params
+  )
+  const rows = Array.isArray(r) ? r : (r && r.rows) || []
+  return rows.map((row) => ({
+    id: Number(row.id),
+    name: row.name,
+    leader: row.leader || '',
+    memberCount: Number(row.memberCount) || 0,
+    capacity: TEAM_MAX_MEMBERS,
+    full: Number(row.memberCount) >= TEAM_MAX_MEMBERS,
+    createdAt: row.createdAt
+  }))
+}
+
+// 退出队伍：队长不可直接退出（需先解散）；仅剩队长一人时退出等同解散。
 export async function leaveTeam(client, userId, teamId) {
   const member = await client.query('SELECT 1 FROM team_members WHERE team_id = $1 AND user_id = $2', [teamId, userId])
   if (!member.rowCount) throw httpError('你不在该队伍中', 'NOT_MEMBER', 403)
+  const team = await client.query('SELECT leader_id FROM teams WHERE id = $1', [teamId])
+  const isLeader = team.rowCount ? Number(team.rows[0].leader_id) === Number(userId) : false
+  if (isLeader) {
+    const cnt = await client.query('SELECT count(*)::int AS c FROM team_members WHERE team_id = $1', [teamId])
+    if (Number(cnt.rows[0].c) > 1) throw httpError('队长请先解散队伍，其他成员可自行退出', 'LEADER_CANNOT_LEAVE', 400)
+    await client.query("UPDATE teams SET status = 'disbanded' WHERE id = $1", [teamId])
+    await client.query('DELETE FROM team_members WHERE team_id = $1', [teamId])
+    return { teamId, disbanded: true }
+  }
   await client.query('DELETE FROM team_members WHERE team_id = $1 AND user_id = $2', [teamId, userId])
   return { teamId }
 }

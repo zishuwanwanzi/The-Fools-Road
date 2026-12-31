@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { mockClient, row } from './helpers/mock-client.js'
-import { zScore, detectAnomalies, detectRapidScores, recordRisk } from '../src/services/anomaly.js'
+import { zScore, detectAnomalies, detectRapidScores, recordRisk, standardizeColumns, detectAiAnomalies } from '../src/services/anomaly.js'
 
 describe('zScore', () => {
   test('标准分计算正确', () => {
@@ -138,5 +138,66 @@ describe('异常检测边界：空数据与多维', () => {
     ]))
     const r = await detectRapidScores(c, { minEvents: 5, threshold: 0.1 })
     assert.deepEqual(r, [])
+  })
+})
+
+describe('standardizeColumns（AI 特征标准化）', () => {
+  test('按列 z-score，常量列置 0', () => {
+    const out = standardizeColumns([[1, 5], [3, 5]])
+    assert.equal(out.length, 2)
+    assert.ok(Math.abs(out[0][0] + 1) < 1e-9)
+    assert.ok(Math.abs(out[1][0] - 1) < 1e-9)
+    assert.equal(out[0][1], 0)
+    assert.equal(out[1][1], 0)
+  })
+
+  test('空输入返回空数组', () => {
+    assert.deepEqual(standardizeColumns([]), [])
+  })
+})
+
+describe('detectAiAnomalies（隔离森林 / LOF）', () => {
+  test('调用注入的模型检测器，并映射出异常账号', async () => {
+    const c = mockClient()
+    c.enqueue(row([
+      { id: 1, account: 'a', score: 10, first_score: 10, events: 0 },
+      { id: 2, account: 'b', score: 12, first_score: 12, events: 1 },
+      { id: 3, account: 'c', score: 11, first_score: 11, events: 1 },
+      { id: 4, account: 'cheater', score: 999, first_score: 999, events: 99 }
+    ]))
+    let captured = null
+    const detect = async (points, method) => {
+      captured = { points, method }
+      return { scores: [0.3, 0.3, 0.2, 0.9], labels: [0, 0, 0, 1] }
+    }
+    const r = await detectAiAnomalies(c, { method: 'isolation', detect })
+    assert.equal(captured.method, 'isolation')
+    assert.equal(captured.points.length, 4)
+    assert.equal(r.length, 1)
+    assert.equal(r[0].userId, 4)
+    assert.equal(r[0].account, 'cheater')
+    assert.equal(r[0].anomalyScore, 0.9)
+    assert.equal(r[0].method, 'isolation')
+  })
+
+  test('玩家不足 3 人时不调用模型，返回空数组', async () => {
+    const c = mockClient()
+    c.enqueue(row([
+      { id: 1, account: 'a', score: 10, first_score: 10, events: 0 },
+      { id: 2, account: 'b', score: 20, first_score: 20, events: 1 }
+    ]))
+    let called = 0
+    const detect = async () => { called += 1; return { scores: [], labels: [] } }
+    const r = await detectAiAnomalies(c, { detect })
+    assert.deepEqual(r, [])
+    assert.equal(called, 0)
+  })
+
+  test('查询同时读取用户与得分事件总数', async () => {
+    const c = mockClient()
+    c.enqueue(row([]))
+    await detectAiAnomalies(c, { detect: async () => ({ scores: [], labels: [] }) })
+    assert.match(c.calls[0].text, /FROM users u/)
+    assert.match(c.calls[0].text, /score_events/)
   })
 })

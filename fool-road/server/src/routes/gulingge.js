@@ -5,6 +5,7 @@ import { httpError } from '../services/errors.js'
 import * as wallet from '../services/wallet.js'
 import * as shop from '../services/shop.js'
 import * as ascension from '../services/ascension.js'
+import { recommendItems } from '../services/itemRecommend.js'
 import * as market from '../services/market.js'
 import { withIdempotency, storeIdempotencyResponse } from '../services/idempotency.js'
 
@@ -24,9 +25,10 @@ function parseAmount(body) {
   return a
 }
 
-// 钱包：三处余额
+// 钱包：三处余额（顺带幂等补发开户礼，确保所有玩家入口都覆盖）
 router.get('/wallet', async (req, res, next) => {
   try {
+    try { await withTransaction((client) => wallet.ensureWelcomeBonus(client, uid(req))) } catch (e) { console.error('开户礼补发失败', uid(req), e) }
     const w = await wallet.getWallet(uid(req))
     res.json({ ok: true, data: w })
   } catch (e) { next(e) }
@@ -44,6 +46,21 @@ router.get('/inventory', async (req, res, next) => {
       [uid(req)]
     )
     res.json({ ok: true, data: { list: rows } })
+  } catch (e) { next(e) }
+})
+
+// 猜你喜欢：基于购买矩阵的矩阵分解推荐（模型不可用时降级职业规则）
+router.get('/recommend/items', async (req, res, next) => {
+  try {
+    const u = await queryOne('SELECT profession, sequence FROM users WHERE id = $1', [uid(req)])
+    const limit = Number(req.query.limit) > 0 ? Number(req.query.limit) : 4
+    const list = await recommendItems(undefined, {
+      userId: uid(req),
+      profession: (u && u.profession) || '',
+      seq: u && u.sequence != null ? Number(u.sequence) : 9,
+      limit
+    })
+    res.json({ ok: true, data: { list } })
   } catch (e) { next(e) }
 })
 
@@ -190,6 +207,71 @@ router.post('/ascension/consume', async (req, res, next) => {
       return { consumed }
     })
     res.json({ ok: true, data: r })
+  } catch (e) { next(e) }
+})
+
+// 晋升仪式VIP服务：状态查询（价格由服务端下发）
+router.get('/ascension/vip', async (req, res, next) => {
+  try {
+    const owned = await queryOne(
+      'SELECT 1 FROM user_services WHERE user_id = $1 AND service_key = $2',
+      [uid(req), ascension.ASCENSION_VIP.key]
+    )
+    res.json({
+      ok: true,
+      data: {
+        key: ascension.ASCENSION_VIP.key,
+        name: ascension.ASCENSION_VIP.name,
+        price: ascension.ASCENSION_VIP.price,
+        owned: !!owned
+      }
+    })
+  } catch (e) { next(e) }
+})
+
+// 晋升仪式VIP服务：购买开通（幂等，一次性扣费）
+router.post('/ascension/vip/purchase', async (req, res, next) => {
+  try {
+    const key = req.get('Idempotency-Key')
+    if (!key) return res.status(400).json({ error: '缺少 Idempotency-Key', code: 'MISSING_IDEMPOTENCY_KEY' })
+    const r = await withIdempotency(uid(req), key, '/ascension/vip/purchase', async (client) => {
+      const txn = await client.query(
+        "INSERT INTO txns (type, idempotency_key, status) VALUES ('service_buy', $1, 'done') RETURNING id",
+        [key]
+      )
+      return ascension.purchaseAscensionVip(client, { userId: uid(req), txnId: txn.rows[0].id })
+    })
+    if (r.replay) return res.json(r.response)
+    if (r.conflict) return res.status(409).json({ error: '重复请求处理中，请稍后重试', code: 'DUPLICATE_REQUEST' })
+    const payload = { ok: true, data: r.result }
+    await storeIdempotencyResponse(uid(req), key, payload)
+    res.json(payload)
+  } catch (e) { next(e) }
+})
+
+// 晋升仪式VIP服务：一键晋升（幂等；校验VIP权益 + 服务端扣除全部配方材料）
+router.post('/ascension/vip/upgrade', async (req, res, next) => {
+  try {
+    const key = req.get('Idempotency-Key')
+    if (!key) return res.status(400).json({ error: '缺少 Idempotency-Key', code: 'MISSING_IDEMPOTENCY_KEY' })
+    const career = String((req.body || {}).career || '')
+    const seq = Number((req.body || {}).seq)
+    if (!career || !Number.isInteger(seq)) {
+      return res.status(400).json({ error: '缺少职业或序列', code: 'BAD_QUERY' })
+    }
+    const r = await withIdempotency(uid(req), key, '/ascension/vip/upgrade', async (client) => {
+      const txn = await client.query(
+        "INSERT INTO txns (type, idempotency_key, status) VALUES ('ascension_vip', $1, 'done') RETURNING id",
+        [key]
+      )
+      const consumed = await ascension.consumeWithVip(client, { userId: uid(req), career, seq, txnId: txn.rows[0].id })
+      return { consumed }
+    })
+    if (r.replay) return res.json(r.response)
+    if (r.conflict) return res.status(409).json({ error: '重复请求处理中，请稍后重试', code: 'DUPLICATE_REQUEST' })
+    const payload = { ok: true, data: r.result }
+    await storeIdempotencyResponse(uid(req), key, payload)
+    res.json(payload)
   } catch (e) { next(e) }
 })
 

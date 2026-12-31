@@ -71,6 +71,7 @@ export const api = {
   register: (account, password) => request('/auth/register', { method: 'POST', body: { account, password } }),
   login: (account, password) => request('/auth/login', { method: 'POST', body: { account, password } }),
   me: () => request('/auth/me'),
+  ackControlOverride: () => request('/auth/control-override/ack', { method: 'POST' }),
   updateProfile: (patch) => request('/auth/profile', { method: 'PUT', body: patch }),
   getSave: () => request('/auth/save'),
   saveSave: (data, progress) => request('/auth/save', { method: 'PUT', body: { data, progress } }),
@@ -128,7 +129,8 @@ export const api = {
   // ---- 题目推荐（薄弱学科 + 推荐题，走后端）----
   recommend: {
     weak: () => request('/recommend/weak'),
-    questions: (subject) => request(`/recommend/questions?subject=${encodeURIComponent(subject || '')}`)
+    questions: (subject, limit) => request(`/recommend/questions?subject=${encodeURIComponent(subject || '')}${limit ? `&limit=${encodeURIComponent(limit)}` : ''}`),
+    similar: (params) => request(`/recommend/similar?${new URLSearchParams(params || {}).toString()}`)
   },
 
   // ---- 学习路径规划（知识图谱拓扑排序，走后端）----
@@ -141,7 +143,9 @@ export const api = {
   risk: {
     anomalies: () => request('/admin/risk/anomalies', { admin: true }),
     rapid: () => request('/admin/risk/rapid', { admin: true }),
-    scan: () => request('/admin/risk/scan', { method: 'POST', admin: true })
+    scan: () => request('/admin/risk/scan', { method: 'POST', admin: true }),
+    aiAnomalies: (method) => request(`/admin/risk/ai?method=${encodeURIComponent(method || 'isolation')}`, { admin: true }),
+    aiScan: (method) => request('/admin/risk/ai-scan', { method: 'POST', body: { method: method || 'isolation' }, admin: true })
   },
 
   // ---- 交易系统：订单簿 / 行情 / 我的交易（走后端）----
@@ -296,6 +300,10 @@ export const api = {
     chapterReward: (chapterId) => request('/gulingge/reward/chapter', { method: 'POST', body: { chapterId } }),
     ascensionRequirements: (career, seq) => request(`/gulingge/ascension/requirements?career=${encodeURIComponent(career)}&seq=${seq}`),
     ascensionConsume: (career, seq) => request('/gulingge/ascension/consume', { method: 'POST', body: { career, seq } }),
+    ascensionVip: () => request('/gulingge/ascension/vip'),
+    purchaseAscensionVip: (idempotencyKey) => request('/gulingge/ascension/vip/purchase', { method: 'POST', idempotencyKey }),
+    ascensionVipUpgrade: (career, seq, idempotencyKey) => request('/gulingge/ascension/vip/upgrade', { method: 'POST', body: { career, seq }, idempotencyKey }),
+    recommendItems: (limit) => request(`/gulingge/recommend/items${limit ? `?limit=${encodeURIComponent(limit)}` : ''}`),
     marketListings: (type = 'listing') => request(`/gulingge/market/listings?type=${type}`),
     marketList: (itemId, quantity, price, idempotencyKey) => request('/gulingge/market/list', { method: 'POST', body: { itemId, quantity, price }, idempotencyKey }),
     marketBuy: (listingId, idempotencyKey) => request('/gulingge/market/buy', { method: 'POST', body: { listingId }, idempotencyKey }),
@@ -330,8 +338,15 @@ export const api = {
   gacha: {
     info: () => request('/gacha/info'),
     history: () => request('/gacha/history'),
+    collection: () => request('/gacha/collection'),
     pull: () => request('/gacha/pull', { method: 'POST' }),
     pull10: () => request('/gacha/pull10', { method: 'POST' })
+  },
+
+  // ---- 无尽试炼（爬塔，进度走后端）----
+  tower: {
+    progress: () => request('/tower/progress'),
+    clear: (floor) => request('/tower/clear', { method: 'POST', body: { floor } })
   },
 
   // ---- 好友 ----
@@ -348,6 +363,7 @@ export const api = {
   // ---- 队伍 ----
   team: {
     my: () => request('/team/my'),
+    list: (q) => request(`/team/list${q ? `?q=${encodeURIComponent(q)}` : ''}`),
     create: (name) => request('/team/create', { method: 'POST', body: { name } }),
     join: (teamId) => request('/team/join', { method: 'POST', body: { teamId } }),
     leave: (teamId) => request('/team/leave', { method: 'POST', body: { teamId } }),
@@ -398,9 +414,13 @@ export const api = {
     players: () => request('/admin/players', { admin: true }),
     playerSave: (id) => request(`/admin/players/${id}/save`, { admin: true }),
     resetPassword: (account, password) => request('/admin/reset-password', { method: 'POST', body: { account, password }, admin: true }),
+    grantCoins: (id, amount) => request(`/admin/players/${id}/coins`, { method: 'POST', body: { amount }, admin: true }),
+    setControlOverride: (id, value) => request(`/admin/players/${id}/control`, { method: 'POST', body: { value }, admin: true }),
     audit: () => request('/admin/audit', { admin: true }),
     stats: () => request('/admin/stats', { admin: true }),
     riskEvents: () => request('/admin/risk-events', { admin: true }),
+    composePaper: (payload) => request('/admin/paper/compose', { method: 'POST', body: payload, admin: true }),
+    aiClusters: (k) => request(`/admin/analysis/ai-clusters${k ? `?k=${encodeURIComponent(k)}` : ''}`, { admin: true }),
     riskSameIp: (userId) => request(`/admin/risk/same-ip?userId=${userId}`, { admin: true }),
     riskConfig: () => request('/admin/risk/config', { admin: true }),
     saveRiskConfig: (cfg) => request('/admin/risk/config', { method: 'PUT', body: cfg, admin: true }),

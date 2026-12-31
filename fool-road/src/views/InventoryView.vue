@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useGame } from '../store/game'
+import { api, hasUserToken } from '../api'
 
 const router = useRouter()
 const game = useGame()
@@ -14,7 +15,40 @@ const TABS = [
   { key: 'artifact', name: '非凡物品', icon: '◈' }
 ]
 
-const items = computed(() => Object.values(game.inventory.items))
+// 古灵阁经济闭环：背包以服务端库存为准；未登录时降级到本地存档背包
+const RARITY_LABEL = { common: '普通', rare: '稀有', epic: '史诗', legend: '传说' }
+const serverItems = ref([])
+const serverFailed = ref(false)
+const loading = ref(false)
+
+function roleOf(i) {
+  if (i.category === 'potion') return 'potion'
+  const id = i.itemId || ''
+  if (id.includes(':main:')) return 'main'
+  if (id.includes(':aux:')) return 'aux'
+  return 'material'
+}
+
+function toItem(i) {
+  const type = i.category === 'potion' ? 'potion' : (i.category === 'artifact' ? 'artifact' : 'material')
+  return {
+    name: i.name,
+    type,
+    role: roleOf(i),
+    qty: i.quantity,
+    rarity: RARITY_LABEL[i.rarity] || i.rarity || '',
+    rarityKey: i.rarity || 'common',
+    use: type === 'potion'
+      ? `${i.career}途径 · 序列${i.seq}晋升魔药`
+      : (type === 'material' ? `${i.career}途径 · 序列${i.seq}${roleOf(i) === 'main' ? '主材料' : '辅助材料'}` : ''),
+    desc: ''
+  }
+}
+
+const items = computed(() => {
+  if (hasUserToken() && !serverFailed.value) return serverItems.value
+  return Object.values(game.inventory.items)
+})
 
 const groups = computed(() => ({
   potion: items.value.filter((i) => i.type === 'potion'),
@@ -23,6 +57,7 @@ const groups = computed(() => ({
 }))
 
 const countOf = (key) => groups.value[key].reduce((n, i) => n + (i.qty || 0), 0)
+const totalCount = computed(() => items.value.reduce((n, i) => n + (i.qty || 0), 0))
 
 function iconOf(it) {
   if (it.type === 'potion') return '⚗'
@@ -37,9 +72,24 @@ function roleName(it) {
 }
 
 function rarityKey(it) {
+  if (it.rarityKey) return it.rarityKey
   const map = { 普通: 'common', 稀有: 'rare', 史诗: 'epic', 传说: 'legend' }
   return map[it.rarity] || 'common'
 }
+
+onMounted(async () => {
+  if (!hasUserToken()) return
+  loading.value = true
+  try {
+    const [inv, wallet] = await Promise.all([api.gulingge.inventory(), api.gulingge.wallet()])
+    serverItems.value = (inv.data.list || []).map(toItem)
+    if (wallet.data && wallet.data.coins != null) game.coins = Number(wallet.data.coins)
+  } catch {
+    serverFailed.value = true
+  } finally {
+    loading.value = false
+  }
+})
 
 const back = () => router.push('/sourceburg')
 </script>
@@ -54,7 +104,7 @@ const back = () => router.push('/sourceburg')
         <h2>背包</h2>
         <p>{{ game.nickname || '旅人' }} · {{ game.profession }}途径 · 序列 {{ game.sequence }}</p>
       </div>
-      <div class="inv-total">共 {{ items.length ? items.reduce((n, i) => n + i.qty, 0) : 0 }} 件</div>
+      <div class="inv-total">◉ {{ game.coins }} 金币 · 共 {{ totalCount }} 件</div>
     </header>
 
     <div class="inv-body">
@@ -71,7 +121,10 @@ const back = () => router.push('/sourceburg')
       </div>
 
       <div class="inv-list">
-        <template v-if="groups[tab].length">
+        <div v-if="loading" class="inv-empty">
+          <div class="ie-title">灰雾翻涌，正在清点背包……</div>
+        </div>
+        <template v-else-if="groups[tab].length">
           <div v-for="it in groups[tab]" :key="it.name" class="inv-card">
             <span class="ic-icon">{{ iconOf(it) }}</span>
             <div class="ic-main">
@@ -90,7 +143,7 @@ const back = () => router.push('/sourceburg')
         <div v-else class="inv-empty">
           <div class="ie-icon">{{ TABS.find((t) => t.key === tab).icon }}</div>
           <div class="ie-title">此处空空如也</div>
-          <div class="ie-text">通关章节可获得晋升魔药、非凡材料与封印物。</div>
+          <div class="ie-text">晋升魔药与非凡材料可在古灵阁柜台购买；封印物在源堡封印室查看。</div>
         </div>
       </div>
     </div>

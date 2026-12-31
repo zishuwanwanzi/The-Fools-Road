@@ -1,5 +1,8 @@
 import express from 'express'
 import cors from 'cors'
+import path from 'node:path'
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { config } from '../config.js'
 import { runMigrations } from '../migrate.js'
 import { runSeed } from '../seed.js'
@@ -37,6 +40,7 @@ import { seasonRouter, seasonAdminRouter } from '../routes/season.js'
 import uploadRoutes from '../routes/upload.js'
 import analyticsRoutes from '../routes/analytics.js'
 import riskOrderRoutes from '../routes/riskOrder.js'
+import towerRoutes from '../routes/tower.js'
 
 // core 服务：账号/存档/排行榜/对决/题库/管理后台，并负责数据库迁移与种子。
 const app = express()
@@ -47,6 +51,13 @@ app.use(requestLogger())
 app.get('/api/health', async (req, res) => {
   res.json({ ok: true, service: 'core' })
 })
+
+// 上传文件静态服务（头像等）：旧单体曾在 3000 直接提供 /uploads，
+// 微服务化后由 core 承接（网关对非市场/社区路径默认转发到 core）。
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const UPLOAD_DIR = path.join(__dirname, '..', '..', 'uploads')
+fs.mkdirSync(UPLOAD_DIR, { recursive: true })
+app.use('/uploads', express.static(UPLOAD_DIR))
 
 app.use('/api/auth', rateLimit({ windowMs: 60_000, max: 60 }), authRoutes)
 app.use('/api/admin-auth', rateLimit({ windowMs: 60_000, max: 30 }), adminAuthRoutes)
@@ -80,6 +91,7 @@ app.use('/api/guild', guildRoutes)
 app.use('/api/season', seasonRouter)
 app.use('/api/upload', uploadRoutes)
 app.use('/api/risk-order', riskOrderRoutes)
+app.use('/api/tower', towerRoutes)
 app.use('/api', contentRoutes)
 
 app.use((req, res) => res.status(404).json({ error: 'Not Found' }))

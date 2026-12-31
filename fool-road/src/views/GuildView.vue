@@ -28,6 +28,13 @@ const myRole = computed(() => (guild.value && guild.value.myRole) || 'member')
 const isLeader = computed(() => myRole.value === 'leader')
 const isManagerView = computed(() => isManager(myRole.value))
 
+// 我所在公会之外的其他公会（用于「有公会」时仍能浏览全服公会名录），保留全服排名序号
+const otherGuilds = computed(() =>
+  (rank.value || [])
+    .map((g, i) => ({ ...g, rankNo: i + 1 }))
+    .filter((g) => !guild.value || Number(g.id) !== Number(guild.value.id))
+)
+
 const leaderName = computed(() => {
   const g = guild.value
   if (!g) return ''
@@ -48,6 +55,8 @@ async function loadGuild() {
   } finally {
     loading.value = false
   }
+  // 成员同样刷新公会名录，保证能看到全服其他公会
+  loadRank()
 }
 
 async function loadProgress() {
@@ -340,13 +349,31 @@ onMounted(() => {
             </div>
           </div>
         </div>
+
+        <!-- 公会名录：已在公会时仍可浏览全服其他公会 -->
+        <div class="gd-rank gd-rank-others">
+          <div class="gd-label">公会名录 · 其他公会（{{ otherGuilds.length }}）</div>
+          <div v-if="!otherGuilds.length" class="gd-rank-empty">暂无其他公会 · 灰雾之下静待新的集会</div>
+          <div v-for="g in otherGuilds" :key="g.id" class="gd-rank-item">
+            <div class="gd-rank-left">
+              <span class="gd-rank-no">#{{ g.rankNo }}</span>
+              <div class="gd-rank-main">
+                <div class="gd-rank-name">{{ g.name }}</div>
+                <div class="gd-rank-meta">
+                  等级 {{ g.level }} · 总贡献 {{ g.totalContribution }} · {{ g.memberCount }} 人 · 会长 {{ g.leader }}
+                </div>
+                <div v-if="g.motto" class="gd-rank-motto">{{ g.motto }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.gd { min-height: 100vh; }
+.gd { height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 .gd-head { display: flex; align-items: center; gap: 16px; padding: 20px 28px; border-bottom: 1px solid rgba(201,164,92,0.15); }
 .gd-title h2 { margin: 0; font-family: var(--serif); color: var(--paper); font-size: 20px; }
 .gd-title p { margin: 2px 0 0; color: var(--gold); font-size: 12px; opacity: 0.8; }

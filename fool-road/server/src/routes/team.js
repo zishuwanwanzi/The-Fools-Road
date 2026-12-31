@@ -1,12 +1,22 @@
 import { Router } from 'express'
 import { authUser } from '../middleware/auth.js'
-import { withTransaction } from '../db.js'
+import { pool, withTransaction } from '../db.js'
 import * as team from '../services/team.js'
 
 const router = Router()
 router.use(authUser)
 
 const uid = (req) => Number(req.user.sub)
+
+// 搜索/浏览可加入的队伍（?q=队伍名关键字）
+router.get('/list', async (req, res, next) => {
+  try {
+    const q = String((req.query || {}).q || '').trim()
+    const limit = Number((req.query || {}).limit) > 0 ? Number((req.query || {}).limit) : 20
+    const list = await team.listTeams(pool, { q, limit })
+    res.json({ ok: true, data: { list } })
+  } catch (e) { next(e) }
+})
 
 // 我的队伍
 router.get('/my', async (req, res, next) => {

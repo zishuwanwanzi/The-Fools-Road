@@ -69,6 +69,8 @@ export async function runMigrations() {
   await tryQuery('ALTER TABLE users ADD COLUMN IF NOT EXISTS coins BIGINT NOT NULL DEFAULT 0', '补 coins 字段（需 postgres 权限）')
   await tryQuery('ALTER TABLE users ADD COLUMN IF NOT EXISTS coins_frozen BIGINT NOT NULL DEFAULT 0', '补 coins_frozen 字段（需 postgres 权限）')
   await tryQuery('ALTER TABLE users ADD COLUMN IF NOT EXISTS coins_bank BIGINT NOT NULL DEFAULT 0', '补 coins_bank 字段（需 postgres 权限）')
+  // 管理端一次性下发失控值（NULL = 无待下发；玩家端应用后回执清空）
+  await tryQuery('ALTER TABLE users ADD COLUMN IF NOT EXISTS control_override INTEGER', '补 control_override 字段（需 postgres 权限）')
 
   // 3.2 新表（foolroad 有建表权限，幂等）
   await tryQuery(
@@ -511,6 +513,11 @@ export async function runMigrations() {
   await tryQuery("ALTER TABLE wrong_book ADD COLUMN IF NOT EXISTS answer JSONB", '补 wrong_book.answer')
   await tryQuery("ALTER TABLE wrong_book ADD COLUMN IF NOT EXISTS explain TEXT", '补 wrong_book.explain')
   await tryQuery("ALTER TABLE wrong_book ADD COLUMN IF NOT EXISTS type VARCHAR(16) DEFAULT 'choice'", '补 wrong_book.type')
+  // 订正门槛由 3 次调整为 2 次：历史 mastery 已达 2 但未标记 mastered 的卡片补齐标记
+  await tryQuery(
+    'UPDATE wrong_book SET mastered = TRUE WHERE mastery >= 2 AND mastered = FALSE',
+    '补订正完成标记（门槛 2 次）'
+  )
   await tryQuery(
     `CREATE TABLE IF NOT EXISTS duel_ratings (
        user_id    BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -826,6 +833,30 @@ export async function runMigrations() {
      )`,
     '建 short_positions 表'
   )
+  // ===== 无尽试炼（爬塔）进度 =====
+  await tryQuery(
+    `CREATE TABLE IF NOT EXISTS tower_progress (
+       user_id       BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+       highest_floor INTEGER NOT NULL DEFAULT 0,
+       total_clears  INTEGER NOT NULL DEFAULT 0,
+       updated_at    TIMESTAMPTZ DEFAULT now()
+     )`,
+    '建 tower_progress 表'
+  )
+
+  // ===== 常驻服务/权益（如晋升仪式VIP服务）=====
+  // 一次性购买、账号级永久生效；主键天然防重复开通。
+  await tryQuery(
+    `CREATE TABLE IF NOT EXISTS user_services (
+       user_id      BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+       service_key  VARCHAR(64) NOT NULL,
+       price        BIGINT      NOT NULL DEFAULT 0,
+       purchased_at TIMESTAMPTZ DEFAULT now(),
+       PRIMARY KEY (user_id, service_key)
+     )`,
+    '建 user_services 表'
+  )
+
   // escrow_items.ref_type 允许止损单托管
   await tryQuery(
     "ALTER TABLE escrow_items DROP CONSTRAINT IF EXISTS escrow_items_ref_type_check",

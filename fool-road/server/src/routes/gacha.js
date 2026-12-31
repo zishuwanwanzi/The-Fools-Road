@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { authUser } from '../middleware/auth.js'
-import { withTransaction } from '../db.js'
+import { query, withTransaction } from '../db.js'
 import * as gacha from '../services/gacha.js'
 
 const router = Router()
@@ -20,6 +20,13 @@ router.get('/history', async (req, res, next) => {
   try {
     const list = await gacha.listHistory(uid(req))
     res.json({ ok: true, data: { list } })
+  } catch (e) { next(e) }
+})
+
+// 塔罗收集进度
+router.get('/collection', async (req, res, next) => {
+  try {
+    res.json({ ok: true, data: await gacha.getCollection({ query }, uid(req)) })
   } catch (e) { next(e) }
 })
 

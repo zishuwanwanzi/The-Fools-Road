@@ -45,6 +45,8 @@ const defaultState = {
   // 核心玩法系统
   combo: 0,             // 当前连击
   bestCombo: 0,         // 历史最高连击
+  towerHighest: 0,      // 无尽试炼（爬塔）最高已通关层；通关第 N 层后解锁第 N+1 层
+  towerAskedIds: [],    // 爬塔已出过的 408 题库题目 id（跨楼层/跨会话去重，题库出完自动重置）
   achievements: [],     // 已解锁成就 id
   quizErrors: 0,        // 本关答错次数（用于「零失误通关」判定）
   wrongBook: [],        // 封印室错题本（封印物档案）
@@ -70,6 +72,8 @@ function load() {
       if (parsed.firstScore === undefined && typeof parsed.score === 'number') {
         merged.firstScore = parsed.score
       }
+      // 老存档无爬塔已出题集合：补空数组，避免读取 undefined
+      if (!Array.isArray(merged.towerAskedIds)) merged.towerAskedIds = []
       return merged
     }
   } catch (e) {
@@ -113,6 +117,20 @@ export async function syncProfileNow() {
     return true
   } catch (e) {
     console.warn('[syncProfile] 进度同步失败：', e && e.message, patch)
+    return false
+  }
+}
+
+// 同步古灵阁钱包余额（服务端唯一真相源）：登录/注册后调用，确保开户礼 2000 金币等即时显示
+export async function syncWallet() {
+  if (!hasUserToken()) return false
+  try {
+    const r = await api.gulingge.wallet()
+    const d = r && r.data
+    if (d && d.coins != null) state.coins = Number(d.coins)
+    return true
+  } catch (e) {
+    console.warn('[syncWallet] 钱包同步失败：', e && e.message)
     return false
   }
 }
@@ -342,15 +360,23 @@ export function addItems(list) {
   }
 }
 
+// 所需材料同名计数（如主/辅材料重名时需按实际份数校验，避免只持有 1 份就放行）
+function countRequired(required) {
+  const need = {}
+  for (const name of required) need[name] = (need[name] || 0) + 1
+  return need
+}
+
 // 晋升材料校验：提交的物名集合 vs 所需材料清单
 export function checkAscension(career, seq, submittedNames) {
   const set = getAscensionSet(career, seq)
   if (!set) return { pass: false, reason: 'no_set', required: [], missing: [], wrong: [], insufficient: [], missingPotion: false, missingMain: false, missingAux: false }
   const required = [set.potion, ...set.main, ...set.aux]
+  const need = countRequired(required)
   const submitted = new Set(submittedNames || [])
   const missing = required.filter((name) => !submitted.has(name))
-  const wrong = (submittedNames || []).filter((name) => !required.includes(name))
-  const insufficient = required.filter((name) => !(state.inventory.items[name] && state.inventory.items[name].qty >= 1))
+  const wrong = [...submitted].filter((name) => !(name in need))
+  const insufficient = Object.keys(need).filter((name) => !(state.inventory.items[name] && state.inventory.items[name].qty >= need[name]))
   const missingPotion = !submitted.has(set.potion)
   const missingMain = set.main.some((m) => !submitted.has(m))
   const missingAux = set.aux.some((m) => !submitted.has(m))
@@ -363,10 +389,11 @@ export function checkAscensionAgainst(invMap, career, seq, submittedNames) {
   const set = getAscensionSet(career, seq)
   if (!set) return { pass: false, reason: 'no_set', required: [], missing: [], wrong: [], insufficient: [], missingPotion: false, missingMain: false, missingAux: false }
   const required = [set.potion, ...set.main, ...set.aux]
+  const need = countRequired(required)
   const submitted = new Set(submittedNames || [])
   const missing = required.filter((name) => !submitted.has(name))
-  const wrong = (submittedNames || []).filter((name) => !required.includes(name))
-  const insufficient = required.filter((name) => (invMap[name] || 0) < 1)
+  const wrong = [...submitted].filter((name) => !(name in need))
+  const insufficient = Object.keys(need).filter((name) => (invMap[name] || 0) < need[name])
   const missingPotion = !submitted.has(set.potion)
   const missingMain = set.main.some((m) => !submitted.has(m))
   const missingAux = set.aux.some((m) => !submitted.has(m))
@@ -474,6 +501,26 @@ export function getChapterProgress(id) {
 export function allPriorCleared() {
   const prior = ['chapter1', 'chapter2', 'chapter3', 'chapter4', 'chapter5', 'chapter6', 'chapter7']
   return prior.every((id) => state.chapterProgress[id]?.cleared)
+}
+
+// 无尽试炼（爬塔）：记录某层通关。本地只增不减，并上报后端（服务端唯一真相源）。
+// 后端返回首次通关发放的金币（重刷为 0），这里同步金币余额。
+// 返回 Promise<{ highestFloor, rewardCoins }>，供战斗页展示本次到账金币。
+export async function markTowerCleared(floor) {
+  const f = Math.floor(Number(floor))
+  if (!Number.isFinite(f) || f <= 0) return { highestFloor: state.towerHighest, rewardCoins: 0 }
+  if (f > state.towerHighest) state.towerHighest = f
+  if (!hasUserToken()) return { highestFloor: state.towerHighest, rewardCoins: 0 }
+  try {
+    const r = await api.tower.clear(f)
+    const d = r && r.data
+    if (d && d.highestFloor > state.towerHighest) state.towerHighest = d.highestFloor
+    if (d && d.rewardCoins > 0) {
+      state.coins = d.balance != null ? d.balance : state.coins
+      return { highestFloor: state.towerHighest, rewardCoins: d.rewardCoins }
+    }
+  } catch (e) { /* 后端未启动/失败时静默，本地进度仍保留 */ }
+  return { highestFloor: state.towerHighest, rewardCoins: 0 }
 }
 
 // ========== 灰雾周报 · 已读标记 ==========
@@ -631,9 +678,9 @@ export function useAbility(type, isNative = false) {
 
 // ========== 封印室 · 错题本（封印物档案） ==========
 
-// 连续答对达到该次数即视为「已掌握」，移出待复习队列
-// 与后端 wrong_book 的 MASTERED_AT（3）保持一致，避免前后端口径不一致
-export const MASTERY_THRESHOLD = 3
+// 连续答对达到该次数即视为「订正完成」，移出待复习队列（但仍保留在已订正记录中可见）
+// 与后端 wrong_book 的 MASTERED_AT（2）保持一致，避免前后端口径不一致
+export const MASTERY_THRESHOLD = 2
 
 // 记录错题：首次答错建档，重复答错累加错误次数、掌握度归零
 export function recordWrong(payload) {

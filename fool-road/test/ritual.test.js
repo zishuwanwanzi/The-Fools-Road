@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { RITUALS, ritualById } from '../src/data/ritual.js'
+import { RITUALS, ritualById, getRitualQuiz } from '../src/data/ritual.js'
 
 describe('仪式室晋升配置', () => {
   test('共七场晋升仪式（第一~七章），序列 9→2 逐级晋升', () => {
@@ -22,5 +22,26 @@ describe('仪式室晋升配置', () => {
     assert.equal(ritualById('chapter1').host, '邓恩队长')
     assert.equal(ritualById('chapter7').to, 2)
     assert.equal(ritualById('chapter8'), undefined)
+  })
+
+  test('每场仪式的 learn / fun 题目都有步骤，且答案键存在于选项中', () => {
+    for (const r of RITUALS) {
+      for (const mode of ['learn', 'fun']) {
+        const q = getRitualQuiz(r.id, mode)
+        assert.ok(q, `${r.id} ${mode} 题目缺失`)
+        assert.ok(Array.isArray(q.steps) && q.steps.length > 0, `${r.id} ${mode} 缺少 steps`)
+        for (const step of q.steps) {
+          assert.ok(Array.isArray(step.options) && step.options.length >= 2, `${r.id} ${mode} 选项不足`)
+          const keys = step.options.map((o) => o.key)
+          const answers = Array.isArray(step.answer) ? step.answer : [step.answer]
+          for (const a of answers) {
+            assert.ok(keys.includes(a), `${r.id} ${mode} 答案键 ${a} 不在选项中`)
+          }
+          for (const opt of step.options) {
+            assert.ok(opt.text, `${r.id} ${mode} 存在空选项文案`)
+          }
+        }
+      }
+    }
   })
 })

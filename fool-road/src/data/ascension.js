@@ -46,6 +46,38 @@ export function requiredMaterials(career, seq) {
   return [set.potion, ...set.main, ...set.aux]
 }
 
+// 晋升材料候选池：本次所需材料（必出，即使尚未持有）+ 背包已有材料 + 干扰项
+// 背包里没有的材料也必须出现在选项中，否则玩家永远找不到正确选项、无法晋升
+export function buildMaterialCandidates(career, seq, owned = [], distractors = []) {
+  const set = getAscensionSet(career, seq)
+  if (!set) return []
+  const ownedMap = {}
+  for (const it of owned || []) {
+    if (it && it.name) ownedMap[it.name] = Number(it.qty || it.quantity || 0)
+  }
+  const seen = new Set()
+  const list = []
+  const add = (name, role, required) => {
+    if (!name || seen.has(name)) return
+    seen.add(name)
+    const qty = ownedMap[name] || 0
+    list.push({ name, role, required, qty, owned: qty > 0 })
+  }
+  add(set.potion, 'potion', true)
+  set.main.forEach((m) => add(m, 'main', true))
+  set.aux.forEach((m) => add(m, 'aux', true))
+  for (const it of owned || []) {
+    if (it && it.name && !seen.has(it.name)) add(it.name, it.role || 'material', false)
+  }
+  for (const name of distractors || []) add(name, 'material', false)
+  // 打乱展示顺序，避免「排在最前面的就是所需材料」泄露答案
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[list[i], list[j]] = [list[j], list[i]]
+  }
+  return list
+}
+
 // 全部职业全部序列的晋升材料名（去重），用于生成干扰项
 export function allMaterialNames() {
   const names = new Set()
@@ -72,6 +104,34 @@ export function getDistractors(career, seq, n = 4, extraExclude = []) {
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
   }
   return arr.slice(0, n)
+}
+
+// 章节通关金币奖励（与 server/src/services/ascension.js 的 CHAPTER_REWARDS 保持一致）
+// 古灵阁经济闭环：通关只发金币 + 封印物，晋升材料需玩家到古灵阁柜台购买
+export const chapterCoinRewards = {
+  chapter1: 200, chapter2: 300, chapter3: 400,
+  chapter4: 600, chapter5: 800, chapter6: 1100,
+  chapter7: 1500, chapter8: 2000
+}
+export function chapterCoinReward(chapterId) {
+  return chapterCoinRewards[chapterId] || 0
+}
+
+// 一键打包：对比服务端配方（itemId + name）与背包（itemId + quantity），列出尚未持有的材料及数量
+export function missingForPurchase(requirements, ownedList) {
+  const owned = new Map()
+  for (const it of ownedList || []) {
+    if (!it || !it.itemId) continue
+    const q = Number(it.quantity != null ? it.quantity : it.qty) || 0
+    owned.set(it.itemId, q)
+  }
+  const missing = []
+  for (const r of requirements || []) {
+    if (!r || !r.itemId) continue
+    const have = owned.get(r.itemId) || 0
+    if (have < 1) missing.push({ itemId: r.itemId, name: r.name, category: r.category, qty: 1 })
+  }
+  return missing
 }
 
 // 章节封印物掉落（第一~七章，各一件；第八章剧情内晋升，不发套装）

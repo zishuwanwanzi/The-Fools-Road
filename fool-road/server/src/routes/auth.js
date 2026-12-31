@@ -3,6 +3,8 @@ import bcrypt from 'bcryptjs'
 import { query, queryOne, withTransaction } from '../db.js'
 import { signUser, authUser } from '../middleware/auth.js'
 import { requestReset, verifyReset } from '../services/passwordReset.js'
+import { ensureWelcomeBonus } from '../services/wallet.js'
+import { grantItem } from '../services/inventory.js'
 
 const router = Router()
 
@@ -21,7 +23,9 @@ function publicUser(u) {
     difficulty: u.difficulty,
     sequence: u.sequence,
     score: u.score,
-    firstScore: u.first_score
+    firstScore: u.first_score,
+    // 管理端一次性下发的失控值（非 null 时玩家端应立即应用并回执清空）
+    controlOverride: u.control_override != null ? Number(u.control_override) : null
   }
 }
 
@@ -46,10 +50,15 @@ router.post('/register', async (req, res, next) => {
     if (exists) return res.status(409).json({ error: '该账号已被注册，请直接登录' })
 
     const hash = await bcrypt.hash(password, 10)
-    const row = await queryOne(
-      'INSERT INTO users (account, password_hash, last_login_ip) VALUES ($1, $2, $3) RETURNING *',
-      [account, hash, req.ip]
-    )
+    const row = await withTransaction(async (client) => {
+      const u = await client.query(
+        'INSERT INTO users (account, password_hash, last_login_ip) VALUES ($1, $2, $3) RETURNING *',
+        [account, hash, req.ip]
+      )
+      // 开户礼：复式记账（用户 +、系统 faucet −），幂等
+      await ensureWelcomeBonus(client, u.rows[0].id)
+      return u.rows[0]
+    })
     res.json({ token: signUser(row), user: publicUser(row) })
   } catch (e) { next(e) }
 })
@@ -78,6 +87,8 @@ router.post('/login', async (req, res, next) => {
     failMap.delete(account)
     if (user.banned) return res.status(403).json({ error: '该账号已被封禁' + (user.ban_reason ? '：' + user.ban_reason : '') })
     await query('UPDATE users SET last_login_at = now(), last_login_ip = $2 WHERE id = $1', [user.id, req.ip])
+    // 存量玩家补发开户礼：失败只记日志，不阻断登录
+    try { await withTransaction((client) => ensureWelcomeBonus(client, user.id)) } catch (e) { console.error('开户礼补发失败', user.id, e) }
     res.json({ token: signUser(user), user: publicUser(user) })
   } catch (e) { next(e) }
 })
@@ -104,7 +115,18 @@ router.get('/me', authUser, async (req, res, next) => {
   try {
     const user = await queryOne('SELECT * FROM users WHERE id = $1', [req.user.sub])
     if (!user) return res.status(401).json({ error: '账号不存在' })
+    // 存量玩家补发开户礼：进任何调用 /me 的页面（源堡等）都触发，无需重新登录。
+    // 失败只记日志，不阻断资料读取。
+    try { await withTransaction((client) => ensureWelcomeBonus(client, user.id)) } catch (e) { console.error('开户礼补发失败', user.id, e) }
     res.json({ user: publicUser(user) })
+  } catch (e) { next(e) }
+})
+
+// 失控值下发回执：玩家端应用 controlOverride 后调用，清空一次性标记（幂等）
+router.post('/control-override/ack', authUser, async (req, res, next) => {
+  try {
+    await query('UPDATE users SET control_override = NULL WHERE id = $1', [req.user.sub])
+    res.json({ ok: true })
   } catch (e) { next(e) }
 })
 
@@ -164,10 +186,34 @@ router.put('/profile', authUser, async (req, res, next) => {
     if (!fields.length) return res.status(400).json({ error: '无更新内容' })
     fields.push('updated_at = now()')
     values.push(req.user.sub)
-    const row = await queryOne(
-      `UPDATE users SET ${fields.join(', ')} WHERE id = $${i} RETURNING *`,
-      values
-    )
+
+    // 首次选定职业时，额外发放新手材料包（该职业序列 8 的全部辅助材料），
+    // 保证玩家第一次打开背包不是空的，也只需要补买魔药与主材料即可完成首次晋升。
+    const row = await withTransaction(async (client) => {
+      const before = await client.query('SELECT profession FROM users WHERE id = $1 FOR UPDATE', [req.user.sub])
+      const r = await client.query(
+        `UPDATE users SET ${fields.join(', ')} WHERE id = $${i} RETURNING *`,
+        values
+      )
+      const firstPick = b.profession && !(before.rows[0] && before.rows[0].profession)
+      if (firstPick) {
+        const auxItems = await client.query(
+          `SELECT item_id FROM items
+           WHERE career = $1 AND seq = 8 AND category = 'material' AND item_id LIKE '%:aux:%'
+           ORDER BY item_id`,
+          [b.profession]
+        )
+        if (auxItems.rowCount) {
+          const txn = await client.query(
+            "INSERT INTO txns (type, status) VALUES ('starter_pack', 'done') RETURNING id"
+          )
+          for (const it of auxItems.rows) {
+            await grantItem(client, req.user.sub, it.item_id, 1, txn.rows[0].id, 'starter_pack', 'system:faucet')
+          }
+        }
+      }
+      return r.rows[0]
+    })
     if (!row) return res.status(404).json({ error: '账号不存在' })
     res.json({ user: publicUser(row) })
   } catch (e) {

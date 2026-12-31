@@ -82,6 +82,9 @@ export async function getAccounts() { return (await api.admin.accounts()).list }
 // ========== 玩家档案（游戏进度/通关详情） ==========
 export async function getPlayers() { return (await api.admin.players()).list }
 export async function getPlayerSave(id) { return api.admin.playerSave(id) }
+// 管理端操作：为单个玩家发放金币 / 一次性下发失控值
+export async function grantPlayerCoins(id, amount) { return (await api.admin.grantCoins(id, amount)).data }
+export async function setPlayerControl(id, value) { await api.admin.setControlOverride(id, value) }
 
 // ========== 全服答题正确率统计 ==========
 export async function getQuestionStats() { return (await api.admin.questionStats()).list }
@@ -94,6 +97,14 @@ export async function getRiskEvents() { return (await api.admin.riskEvents()).li
 export async function getRiskConfig() { return (await api.admin.riskConfig()).config }
 export async function saveRiskConfig(cfg) { return (await api.admin.saveRiskConfig(cfg)).config }
 export async function getRiskSameIp(userId) { return (await api.admin.riskSameIp(userId)).list }
+
+// ========== AI 异常检测（隔离森林 / LOF，走后端 + Python 模型服务） ==========
+export async function getAiAnomalies(method) { return (await api.risk.aiAnomalies(method)).list }
+export async function runAiRiskScan(method) { return api.risk.aiScan(method) }
+
+// ========== AI 智能组卷 / 玩家分群（管理端，走后端 + Python 模型服务） ==========
+export async function composePaper(payload) { return (await api.admin.composePaper(payload)).data }
+export async function getAiClusters(k) { return (await api.admin.aiClusters(k)).data }
 
 // ========== 古灵阁交易监控 ==========
 export async function getMarketTrades() { return (await api.admin.marketTrades()).list }

@@ -1,9 +1,12 @@
 // 自适应出题服务：用 IRT 在线估计玩家各学科能力 theta，
 // 并据此为下一题挑选「答对概率最接近 70%」的难度。
 // 玩家只感受到「题目越来越合适」，看不到 IRT 细节。
-// 估参 / 选难度复用 irt.js 的纯逻辑，本层只负责存取 ability_estimates 表。
+// 模型推理优先调用 Python 模型服务（/irt/update、/irt/next），
+// Python 不可用时降级到 irt.js 的纯 JS 实现；本层只负责存取 ability_estimates 表。
 
 import { query } from '../db.js'
+import { config } from '../config.js'
+import { callMl } from './ai/client.js'
 import { estimateTheta, selectNextDifficulty } from './ai/irt.js'
 import { KNOWLEDGE_POINTS } from './ai/mastery.js'
 
@@ -40,10 +43,43 @@ export async function listAbilities(db = defaultDb, { userId }) {
   return out
 }
 
-// 上报一题结果：读当前 theta → estimateTheta 更新 → 写回，返回新 theta。
-export async function updateAbility(db = defaultDb, { userId, subject, difficulty, correct }) {
+// 调 Python IRT 在线更新能力（失败由调用方回退 JS estimateTheta）
+async function mlUpdateTheta(theta, responses) {
+  const data = await callMl(config.mlUrl, '/irt/update', {
+    theta,
+    responses: responses.map((r) => ({
+      b: Number(r.difficulty),
+      a: r.discrimination ?? 1,
+      c: r.guess ?? 0,
+      correct: !!r.correct
+    }))
+  }, 1500)
+  const next = Number(data.theta)
+  if (!Number.isFinite(next)) throw new Error('AI 模型服务返回的 theta 无效')
+  return next
+}
+
+// 调 Python IRT 选难度（失败回退 JS selectNextDifficulty）
+async function mlSelectDifficulty(theta, difficulties) {
+  const data = await callMl(config.mlUrl, '/irt/next', { theta, difficulties }, 1500)
+  const d = Number(data.difficulty)
+  if (!Number.isFinite(d)) throw new Error('AI 模型服务返回的难度无效')
+  return d
+}
+
+// 上报一题结果：读当前 theta → 优先调 Python 更新 → 写回，返回新 theta。
+// remote 可注入（测试用）；默认走 Python，异常时降级 JS estimateTheta。
+export async function updateAbility(db = defaultDb, { userId, subject, difficulty, correct, remote = mlUpdateTheta }) {
   const theta = await getAbility(db, { userId, subject })
-  const newTheta = estimateTheta(theta, [{ difficulty: Number(difficulty), correct: !!correct }])
+  let newTheta
+  try {
+    newTheta = await remote(theta, [{ difficulty: Number(difficulty), correct: !!correct }])
+  } catch {
+    newTheta = estimateTheta(theta, [{ difficulty: Number(difficulty), correct: !!correct }])
+  }
+  if (!Number.isFinite(newTheta)) {
+    newTheta = estimateTheta(theta, [{ difficulty: Number(difficulty), correct: !!correct }])
+  }
   await db.query(
     `INSERT INTO ability_estimates (user_id, subject, theta)
      VALUES ($1, $2, $3)
@@ -54,8 +90,15 @@ export async function updateAbility(db = defaultDb, { userId, subject, difficult
   return { subject, theta: newTheta }
 }
 
-// 建议下一题难度：读 theta → 从难度列表选答对概率最接近 0.7 的难度。
-export async function selectDifficulty(db = defaultDb, { userId, subject, difficulties }) {
+// 建议下一题难度：读 theta → 优先调 Python 从难度列表选答对概率最接近 0.7 的难度，
+// 失败回退 JS selectNextDifficulty。remote 可注入（测试用）。
+export async function selectDifficulty(db = defaultDb, { userId, subject, difficulties, remote = mlSelectDifficulty }) {
   const theta = await getAbility(db, { userId, subject })
+  try {
+    const d = await remote(theta, difficulties)
+    if (Number.isFinite(d)) return d
+  } catch {
+    /* Python 不可用：降级 JS */
+  }
   return selectNextDifficulty(theta, difficulties)
 }

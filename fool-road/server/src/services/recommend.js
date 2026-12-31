@@ -6,6 +6,7 @@
 // 与 user_question_attempts.subject / question_stats.subject 保持一致。
 import { query as dbQuery } from '../db.js'
 import { KNOWLEDGE_POINTS } from './ai/mastery.js'
+import { loadQuestionBank } from './questionBank.js'
 
 // 8 门学科规范中文名（顺序固定，用于补齐「未接触」学科）
 const SUBJECTS = KNOWLEDGE_POINTS.map((k) => k.name)
@@ -116,4 +117,62 @@ export async function recommendQuestions(db = defaultDb, { userId, subject, limi
     [subject, userId, n]
   )
   return r.rows.map((row) => ({ chapterId: row.chapter_id, quizKey: row.quiz_key, mode: row.mode }))
+}
+
+// 按用户 + 学科生成稳定伪随机种子，保证同一用户推荐顺序稳定、不同用户顺序不同
+function seedOf(text) {
+  let h = 2166136261
+  for (const ch of String(text)) {
+    h ^= ch.codePointAt(0)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
+function seededShuffle(list, seed) {
+  const arr = list.slice()
+  let a = seed >>> 0
+  const rng = () => {
+    a |= 0
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1))
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+  }
+  return arr
+}
+
+// 推荐练习题目：全服统计题（question_stats）+ 408 题库（questionBank）合并补足。
+// 保证每个学科（数据结构/算法设计/操作系统/计算机组成原理）都能返回足够题目，
+// 返回条目带 source: 'chapter' | 'bank'，bank 条目含完整题干/选项/答案/解析。
+export async function recommendPracticeQuestions(db = defaultDb, { userId, subject, limit = 10 } = {}) {
+  const n = Math.max(0, Math.min(50, Math.floor(Number(limit) || 0)))
+  if (!n) return []
+  const chapterList = await recommendQuestions(db, { userId, subject, limit: n })
+  const out = chapterList.map((x) => ({ ...x, source: 'chapter' }))
+  if (out.length >= n) return out
+
+  const bank = await loadQuestionBank()
+  const pool = bank.filter((q) => q.subject === subject)
+  if (!pool.length) return out
+  const shuffled = seededShuffle(pool, seedOf(`${userId}:${subject}`))
+  for (const q of shuffled) {
+    if (out.length >= n) break
+    out.push({
+      source: 'bank',
+      id: q.id,
+      subject: q.subject,
+      subjectKey: q.subjectKey,
+      difficulty: q.difficulty,
+      question: q.question,
+      options: q.options,
+      answer: q.answer,
+      explain: q.explain
+    })
+  }
+  return out
 }

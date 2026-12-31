@@ -15,8 +15,8 @@ import { sm2Review } from './ai/spacedRepetition.js'
 // 首次建档的初始状态（与 wrong_book 表默认值一致）
 const INITIAL = { ease: 2.5, interval: 0, repetitions: 0, wrongCount: 1, mastery: 0 }
 
-// 答对掌握次数达到该值即视为已掌握
-export const MASTERED_AT = 3
+// 答对订正次数达到该值即视为「订正完成」（2 次即可）
+export const MASTERED_AT = 2
 
 // 默认 db：包装全局 query，统一返回 { rows, rowCount }。
 // 全局 query 返回的是 rows 数组，而业务层 / 注入的 mock-client 都按

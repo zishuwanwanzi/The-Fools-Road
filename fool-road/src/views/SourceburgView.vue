@@ -2,7 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useGame, resetGame } from '../store/game'
-import { getCurrentUser, setUserToken, setCurrentUser } from '../api'
+import { api, getCurrentUser, setUserToken, setCurrentUser, hasUserToken } from '../api'
 import { professions } from '../data/professions'
 import { tarotList } from '../data/tarot'
 import { chapters } from '../data/chapters'
@@ -95,12 +95,52 @@ async function openAnnounce() {
 }
 onMounted(loadAnnounce)
 
-// 背包各类物品数量（用于右栏背包入口与总数展示）
-const bag = computed(() => {
-  const items = Object.values(game.inventory.items)
-  const sum = (t) => items.filter((i) => i.type === t).reduce((n, i) => n + (i.qty || 0), 0)
-  return { potion: sum('potion'), material: sum('material'), artifact: sum('artifact'), total: items.reduce((n, i) => n + (i.qty || 0), 0) }
-})
+// ===== AI 洞察（登录即可见的主界面 AI 能力展示）=====
+const aiMastery = ref([])
+const aiAbility = ref({})
+const aiWeak = ref([])
+const aiLoaded = ref(false)
+const AI_SUBJECT_LABEL = {
+  algorithm: '算法设计', dataStructure: '数据结构', os: '操作系统', computerOrg: '组成原理',
+  advMath: '高等数学', linearAlgebra: '线性代数', probability: '概率论', statistics: '数理统计'
+}
+const aiMasteryView = computed(() => (aiMastery.value || []).map((m) => ({
+  key: m.kpId || m.name,
+  name: m.name || AI_SUBJECT_LABEL[m.kpId] || m.kpId,
+  pct: Math.round((Number(m.mastery) || 0) * 100)
+})))
+const aiWeakNames = computed(() => (aiWeak.value || []).map((w) => w.name || w.subject || '未知学科'))
+const aiAbilityList = computed(() => Object.keys(aiAbility.value || {}).map((k) => ({
+  key: k, name: AI_SUBJECT_LABEL[k] || k, theta: Number(aiAbility.value[k]) || 0
+})).sort((a, b) => b.theta - a.theta))
+
+async function loadAiInsight() {
+  if (!hasUserToken()) return
+  const [m, a, w] = await Promise.allSettled([
+    api.ai.mastery(),
+    api.adaptive.ability(),
+    api.recommend.weak()
+  ])
+  if (m.status === 'fulfilled') aiMastery.value = (m.value && m.value.data && m.value.data.mastery) || []
+  if (a.status === 'fulfilled') aiAbility.value = (a.value && a.value.data && a.value.data.ability) || {}
+  if (w.status === 'fulfilled') aiWeak.value = (w.value && w.value.data && w.value.data.list) || []
+  aiLoaded.value = true
+}
+onMounted(loadAiInsight)
+
+// 管理端一次性下发的失控值：进入源堡时应用并回执清空
+async function applyControlOverride() {
+  if (!hasUserToken()) return
+  try {
+    const r = await api.me()
+    const v = r && r.user ? r.user.controlOverride : null
+    if (v == null) return
+    game.lossOfControl = Math.max(0, Math.min(100, Number(v)))
+    await api.ackControlOverride()
+    showToast(`灰雾之上的意志将你的失控值调整为 ${game.lossOfControl}`)
+  } catch { /* 忽略，不影响主界面 */ }
+}
+onMounted(applyControlOverride)
 
 // 存档种子：基于昵称稳定生成
 function seedFrom(nick) {
@@ -109,14 +149,7 @@ function seedFrom(nick) {
   return h.toString(36).slice(0, 5).padEnd(5, '0')
 }
 
-// 塔罗会关系好感（v0.1 占位数值）
-const relations = [
-  { name: '愚者', val: 80 },
-  { name: '正义', val: 42 },
-  { name: '倒吊人', val: 35 },
-  { name: '太阳', val: 60 }
-]
-
+// 源堡四门（世界观核心入口，留在中栏图片下方）
 const doors = [
   { name: '占星室', sub: '隐者 · 嘉德丽雅', icon: '✧', route: '/astrology' },
   { name: '藏书室', sub: '女祭司 · 塞西莉亚', icon: '❖', route: '/library' },
@@ -124,10 +157,25 @@ const doors = [
   { name: '仪式室', sub: '教皇 · 战车', icon: '✦', route: '/ritual-room' }
 ]
 
+// 左栏（成长向）：任务/装备/试炼/卡池 + 记录向入口
+const leftDoors = [
+  { name: '任务簿', sub: '主线 · 支线 · 奖赏', icon: '▤', route: '/tasks' },
+  { name: '封印物', sub: '强化 · 词条 · 加成', icon: '◆', route: '/equipment' },
+  { name: '无尽试炼', sub: '爬塔 · 答题战斗', icon: '⚔', route: '/tower' },
+  { name: '命运卡池', sub: '抽取 · 收集 · 塔罗', icon: '✦', route: '/gacha' }
+]
+
 const bars = [
   { name: '历史之镜', sub: '历史回响', icon: '☾', route: '/history-mirror' },
   { name: '灰雾深渊', sub: '灰雾 · 周报', icon: '≋', route: '/newspaper' },
   { name: '灰雾阶梯', sub: '章节 · 冒险', icon: '◂', route: '/chapter-select' }
+]
+
+// 右栏（同行向）：社交与协作入口
+const rightDoors = [
+  { name: '好友', sub: '结伴 · 申请 · 同行', icon: '◈', route: '/friends' },
+  { name: '组队刷题', sub: '组队 · 闯关 · 协作', icon: '☰', route: '/team' },
+  { name: '公会', sub: '结社 · 贡献 · 排行', icon: '◈', route: '/guild' }
 ]
 
 function onBar(b) {
@@ -189,6 +237,23 @@ function onDoor(d) {
           <div class="a-row"><dt>存档种子</dt><dd class="mono">{{ seedFrom(game.nickname) }}</dd></div>
         </dl>
         <button class="radar-btn" @click="openRadar">✦ 能力雷达图</button>
+
+        <h3 class="col-title">成长</h3>
+        <div class="side-doors">
+          <button v-for="d in leftDoors" :key="d.name" class="side-door paper" @click="onDoor(d)">
+            <span class="side-icon">{{ d.icon }}</span>
+            <span class="side-main"><b>{{ d.name }}</b><em>{{ d.sub }}</em></span>
+          </button>
+        </div>
+
+        <h3 class="col-title">回响</h3>
+        <div class="side-doors">
+          <button v-for="b in bars" :key="b.name" class="side-door paper" @click="onBar(b)">
+            <span class="side-icon spirit">{{ b.icon }}</span>
+            <span class="side-main"><b>{{ b.name }}</b><em>{{ b.sub }}</em></span>
+            <i v-if="b.name === '灰雾深渊' && hasUnreadNewspaper" class="bar-dot"></i>
+          </button>
+        </div>
       </aside>
 
       <!-- 中栏：概念图 + 功能按键 -->
@@ -209,64 +274,21 @@ function onDoor(d) {
               <span class="door-name">{{ d.name }}</span>
               <span class="door-sub">{{ d.sub }}</span>
             </button>
-            <button v-if="allCleared" class="door door-peak" @click="goPeakDuel">
-              <span class="door-icon">⚔</span>
-              <span class="door-name">巅峰对决</span>
-              <span class="door-sub">填空选择 · 不限时 · 独自作答</span>
-            </button>
             <button class="door door-gulingge" @click="router.push('/gulingge')">
               <span class="door-icon">◈</span>
               <span class="door-name">古灵阁</span>
               <span class="door-sub">金币 · 柜台 · 交易厅</span>
             </button>
-            <button class="door" @click="router.push('/tasks')">
-              <span class="door-icon">▤</span>
-              <span class="door-name">任务簿</span>
-              <span class="door-sub">主线 · 支线 · 奖赏</span>
-            </button>
-            <button class="door" @click="router.push('/equipment')">
-              <span class="door-icon">◆</span>
-              <span class="door-name">封印物</span>
-              <span class="door-sub">强化 · 词条 · 加成</span>
-            </button>
-            <button class="door" @click="router.push('/tower')">
+            <button v-if="allCleared" class="door door-peak" @click="goPeakDuel">
               <span class="door-icon">⚔</span>
-              <span class="door-name">无尽试炼</span>
-              <span class="door-sub">爬塔 · 答题战斗</span>
-            </button>
-            <button class="door" @click="router.push('/gacha')">
-              <span class="door-icon">✦</span>
-              <span class="door-name">命运卡池</span>
-              <span class="door-sub">抽取 · 保底 · 封印物</span>
-            </button>
-            <button class="door" @click="router.push('/friends')">
-              <span class="door-icon">◈</span>
-              <span class="door-name">好友</span>
-              <span class="door-sub">结伴 · 申请 · 同行</span>
-            </button>
-            <button class="door" @click="router.push('/team')">
-              <span class="door-icon">☰</span>
-              <span class="door-name">组队刷题</span>
-              <span class="door-sub">组队 · 闯关 · 协作</span>
-            </button>
-            <button class="door" @click="router.push('/guild')">
-              <span class="door-icon">◈</span>
-              <span class="door-name">公会</span>
-              <span class="door-sub">结社 · 贡献 · 排行</span>
-            </button>
-          </div>
-          <div class="bars">
-            <button v-for="b in bars" :key="b.name" class="bar" @click="onBar(b)">
-              <span class="bar-icon">{{ b.icon }}</span>
-              <span class="bar-name">{{ b.name }}</span>
-              <span class="bar-sub">{{ b.sub }}</span>
-              <i v-if="b.name === '灰雾深渊' && hasUnreadNewspaper" class="bar-dot"></i>
+              <span class="door-name">巅峰对决</span>
+              <span class="door-sub">填空选择 · 不限时 · 独自作答</span>
             </button>
           </div>
         </div>
       </section>
 
-      <!-- 右栏：玩家状态 -->
+      <!-- 右栏：玩家状态 + 同行入口 -->
       <aside class="col right">
         <h3 class="col-title">目前状态</h3>
         <div class="status">
@@ -289,20 +311,32 @@ function onDoor(d) {
           </div>
         </div>
 
-        <h3 class="col-title">塔罗会关系</h3>
-        <div class="relations">
-          <div class="rel" v-for="r in relations" :key="r.name">
-            <span class="rel-name">{{ r.name }}</span>
-            <div class="rel-bar"><div class="rel-fill" :style="{ width: r.val + '%' }"></div></div>
+        <!-- AI 洞察：玩家主界面直接可见的 AI 能力与掌握度 -->
+        <div v-if="aiLoaded" class="ai-insight">
+          <h3 class="col-title">AI 洞察 · 愚者智识</h3>
+          <template v-if="aiMasteryView.length">
+            <div class="ai-mastery">
+              <div v-for="m in aiMasteryView" :key="m.key" class="ai-m-row">
+                <span class="ai-m-name">{{ m.name }}</span>
+                <span class="ai-m-bar"><i :style="{ width: m.pct + '%' }"></i></span>
+                <span class="ai-m-pct">{{ m.pct }}%</span>
+              </div>
+            </div>
+          </template>
+          <p v-else class="ai-tip">答题后，AI 将预测你在八门学科上的掌握度。</p>
+          <div v-if="aiWeakNames.length" class="ai-weak">薄弱补强：{{ aiWeakNames.join('、') }}</div>
+          <div v-if="aiAbilityList.length" class="ai-ability">
+            能力估计：<span v-for="it in aiAbilityList.slice(0, 3)" :key="it.key">{{ it.name }} {{ it.theta.toFixed(2) }} </span>
           </div>
+          <button class="ai-lab-btn" @click="router.push('/ml-lab')">进入 AI 实验室 · 看算法现场运行 →</button>
         </div>
 
-        <h3 class="col-title">背包</h3>
-        <div class="bag" @click="router.push('/inventory')" title="打开背包">
-          <span class="bag-item">⚗ 魔药 <i>{{ bag.potion }}</i></span>
-          <span class="bag-item">✧ 非凡材料 <i>{{ bag.material }}</i></span>
-          <span class="bag-item">◈ 封印物 <i>{{ bag.artifact }}</i></span>
-          <span class="bag-total">共 {{ bag.total }} 件 · 点击查看</span>
+        <h3 class="col-title">同行</h3>
+        <div class="side-doors">
+          <button v-for="d in rightDoors" :key="d.name" class="side-door" @click="onDoor(d)">
+            <span class="side-icon">{{ d.icon }}</span>
+            <span class="side-main"><b>{{ d.name }}</b><em>{{ d.sub }}</em></span>
+          </button>
         </div>
       </aside>
     </div>
@@ -522,17 +556,6 @@ function onDoor(d) {
 .door-icon { font-size: 14px; color: var(--gold); }
 .door-name { font-size: 12px; color: var(--gold-bright); letter-spacing: 2px; margin-top: 2px; }
 .door-sub { font-size: 10px; color: var(--muted); }
-.bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
-.bar {
-  position: relative;
-  display: flex; flex-direction: column; align-items: center; gap: 0; padding: 4px 6px;
-  border: 1px solid rgba(138,138,146,0.3); border-radius: 9px; background: rgba(35,32,39,0.7);
-  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
-}
-.bar:hover { transform: translateY(-3px); box-shadow: 0 8px 18px rgba(0,0,0,.45); border-color: rgba(201,164,92,.4); }
-.bar-icon { font-size: 13px; color: var(--spirit); }
-.bar-name { font-size: 12px; color: var(--paper); letter-spacing: 1px; }
-.bar-sub { font-size: 9px; color: var(--muted); }
 .bar-dot {
   position: absolute; top: 6px; right: 8px;
   width: 8px; height: 8px; border-radius: 50%;
@@ -541,6 +564,27 @@ function onDoor(d) {
   animation: dotBlink 1.6s ease-in-out infinite;
 }
 @keyframes dotBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+/* 左右栏的功能入口：单列横排小按钮，把中栏空间还给概念图 */
+.side-doors { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.side-door {
+  position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+  border: 1px solid rgba(201,164,92,0.3); border-radius: 9px; text-align: left;
+  background: linear-gradient(180deg, rgba(35,32,39,0.9), rgba(27,26,32,0.9));
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.side-door:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(0,0,0,.45); border-color: rgba(201,164,92,.65); }
+.side-icon { font-size: 15px; color: var(--gold); flex-shrink: 0; width: 20px; text-align: center; }
+.side-icon.spirit { color: var(--spirit); }
+.side-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.side-main b { font-size: 13px; color: var(--gold-bright); letter-spacing: 1px; font-weight: 500; }
+.side-main em { font-style: normal; font-size: 10px; color: var(--muted); letter-spacing: 0; }
+/* 左栏纸色背景上的按钮：棕金描边、米白底，与档案风格一致 */
+.side-door.paper { background: rgba(201,164,92,0.1); border-color: rgba(122,106,58,0.4); }
+.side-door.paper:hover { background: rgba(201,164,92,0.2); border-color: rgba(122,106,58,0.7); box-shadow: 0 6px 14px rgba(0,0,0,.2); }
+.side-door.paper .side-main b { color: #5a4a22; }
+.side-door.paper .side-main em { color: #8a7a4a; }
+.side-door.paper .bar-dot { top: 10px; }
 
 /* 右栏 */
 .col.right { background: rgba(35,32,39,0.5); border: 1px solid var(--line); transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease; }
@@ -557,18 +601,6 @@ function onDoor(d) {
 .fill.red { background: linear-gradient(90deg, #8a3a3a, #b06060); }
 .stats { display: flex; gap: 8px; font-size: 14px; color: var(--muted-light); }
 .stats b { color: var(--gold-bright); }
-
-.relations { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-.rel { display: flex; align-items: center; gap: 8px; }
-.rel-name { width: 52px; font-size: 13px; color: var(--muted-light); }
-.rel-bar { flex: 1; height: 7px; border-radius: 4px; background: rgba(0,0,0,0.5); overflow: hidden; }
-.rel-fill { height: 100%; background: linear-gradient(90deg, #c9a45c, #e6c98a); }
-
-.bag { display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
-.bag-item { display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--muted-light); padding: 8px 10px; background: rgba(201,164,92,0.06); border-radius: 6px; transition: transform .18s ease, background .18s ease, color .18s ease; }
-.bag-item i { font-style: normal; color: var(--gold-bright); font-size: 12px; }
-.bag-item:hover { transform: translateY(-2px); background: rgba(201,164,92,0.14); color: var(--gold-bright); }
-.bag-total { font-size: 11px; color: var(--muted); text-align: center; letter-spacing: 1px; padding-top: 2px; }
 
 /* 底部导航 */
 .bottom-nav {
@@ -671,4 +703,19 @@ function onDoor(d) {
   .tarot-card { flex-direction: column; text-align: center; }
   .tarot-img { width: 160px; height: 232px; }
 }
+
+/* AI 洞察（主界面常驻） */
+.ai-insight { margin-bottom: 12px; }
+.ai-mastery { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.ai-m-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted-light); }
+.ai-m-name { width: 62px; flex-shrink: 0; }
+.ai-m-bar { flex: 1; height: 5px; border-radius: 3px; background: rgba(138,138,146,.22); overflow: hidden; }
+.ai-m-bar i { display: block; height: 100%; background: var(--gold); }
+.ai-m-pct { width: 34px; text-align: right; color: var(--gold-bright); }
+.ai-tip { font-size: 11px; color: var(--muted); margin: 0 0 6px; line-height: 1.5; }
+.ai-weak { font-size: 11px; color: var(--muted-light); line-height: 1.6; margin-bottom: 4px; }
+.ai-ability { font-size: 11px; color: var(--muted); line-height: 1.6; margin-bottom: 8px; }
+.ai-ability span { margin-right: 6px; color: var(--muted-light); }
+.ai-lab-btn { width: 100%; padding: 8px 10px; font-size: 12px; letter-spacing: 1px; color: var(--gold-bright); border: 1px solid var(--gold-dim); border-radius: 8px; background: rgba(201,164,92,.08); cursor: pointer; transition: background .18s ease; }
+.ai-lab-btn:hover { background: rgba(201,164,92,.18); }
 </style>

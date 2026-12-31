@@ -14,21 +14,29 @@ const SERVICES = [
   { name: 'community', file: 'apps/community.js' }
 ]
 
-const children = []
+const children = new Map()
+let stopping = false
 
-for (const s of SERVICES) {
+// 启动单个服务；异常退出时自动拉起，避免 market 等服务挂掉后永久失联
+function launch(s) {
   const child = spawn(process.execPath, [path.join(__dirname, s.file)], {
     stdio: 'inherit'
   })
-  child.on('exit', (code) => {
-    console.error(`[编排] 服务 ${s.name} 退出，code=${code}`)
+  children.set(s.name, child)
+  child.on('exit', (code, signal) => {
+    if (children.get(s.name) === child) children.delete(s.name)
+    if (stopping) return
+    console.error(`[编排] 服务 ${s.name} 退出，code=${code} signal=${signal}，1 秒后自动重启`)
+    setTimeout(() => { if (!stopping) launch(s) }, 1000)
   })
-  children.push(child)
 }
 
+for (const s of SERVICES) launch(s)
+
 function shutdown() {
+  stopping = true
   console.log('[编排] 收到退出信号，停止所有服务…')
-  for (const c of children) c.kill('SIGTERM')
+  for (const c of children.values()) c.kill('SIGTERM')
   process.exit(0)
 }
 process.on('SIGINT', shutdown)

@@ -341,7 +341,7 @@ const back = () => router.push('/library')
             <div v-for="r in recResults" :key="r.id" class="rec-item">
               <div class="rec-head">
                 <span class="rec-subject">{{ r.subject }}</span>
-                <span class="rec-chapter">{{ r.chapterNo }} · {{ r.mode === 'learn' ? '学习' : '娱乐' }}</span>
+                <span class="rec-chapter">{{ r.chapterNo }} · {{ r.mode === 'learn' ? '学习' : r.mode === 'fun' ? '娱乐' : '题库' }}</span>
                 <span class="rec-score">{{ (r.score * 100).toFixed(0) }}%</span>
               </div>
               <div class="rec-bar"><i :style="{ width: (r.score * 100).toFixed(0) + '%' }"></i></div>
@@ -358,7 +358,7 @@ const back = () => router.push('/library')
 </template>
 
 <style scoped>
-.ml { min-height: 100vh; }
+.ml { height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 .ml-head {
   display: flex; align-items: center; gap: 16px; padding: 20px 28px;
   border-bottom: 1px solid rgba(201, 164, 92, 0.15);

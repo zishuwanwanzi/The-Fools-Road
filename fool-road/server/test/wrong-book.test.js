@@ -106,19 +106,29 @@ describe('review（复习）', () => {
     assert.equal(r.mastered, false)
   })
 
-  test('答对满 3 次标记 mastered', async () => {
+  test('答对满 2 次标记 mastered（订正完成）', async () => {
     const c = mockClient()
-    // 当前 mastery=2，已连续答对一次（interval=6, repetitions=1）
-    c.enqueue(row([cardRow({ mastery: 2, interval_days: 6, repetitions: 1, ease: 2.6 })]))
-    c.enqueue(row([cardRow({ mastery: 3, mastered: true, interval_days: 6, repetitions: 2, ease: 2.7 })])) // UPDATE RETURNING
+    // 当前 mastery=1，已连续答对一次（interval=6, repetitions=1）
+    c.enqueue(row([cardRow({ mastery: 1, interval_days: 6, repetitions: 1, ease: 2.6 })]))
+    c.enqueue(row([cardRow({ mastery: MASTERED_AT, mastered: true, interval_days: 6, repetitions: 2, ease: 2.7 })])) // UPDATE RETURNING
 
     const r = await review(c, { ...args, correct: true, now: NOW })
 
     const up = c.calls[1]
+    assert.equal(MASTERED_AT, 2)
     assert.equal(up.params[8], MASTERED_AT)
     assert.equal(up.params[9], true)
     assert.equal(r.mastery, MASTERED_AT)
     assert.equal(r.mastered, true)
+  })
+
+  test('首次答对（mastery 0→1）还未订正完成', async () => {
+    const c = mockClient()
+    c.enqueue(row([cardRow({ mastery: 0 })]))
+    c.enqueue(row([cardRow({ mastery: 1, mastered: false })]))
+    const r = await review(c, { ...args, correct: true, now: NOW })
+    assert.equal(r.mastery, 1)
+    assert.equal(r.mastered, false)
   })
 
   test('答错：wrongCount+1、间隔重置、mastery 归零', async () => {
@@ -184,7 +194,7 @@ describe('markMastered（手动掌握）', () => {
 
     const sql = c.calls[0].text
     assert.match(sql, /mastered = TRUE/)
-    assert.match(sql, /mastery = 3/)
+    assert.match(sql, new RegExp(`mastery = ${MASTERED_AT}`))
     assert.equal(r.mastered, true)
     assert.equal(r.mastery, MASTERED_AT)
   })

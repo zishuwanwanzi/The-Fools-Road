@@ -697,3 +697,24 @@ CREATE TABLE IF NOT EXISTS short_positions (
   opened_at     TIMESTAMPTZ DEFAULT now(),
   closed_at     TIMESTAMPTZ
 );
+
+-- 无尽试炼（爬塔）进度：玩家最高已通关层与累计通关次数。
+-- highest_floor 只增不减（GREATEST 语义），用于「可挑战下一层」判定与管理端查看。
+CREATE TABLE IF NOT EXISTS tower_progress (
+  user_id       BIGINT      PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  highest_floor INTEGER     NOT NULL DEFAULT 0,
+  total_clears  INTEGER     NOT NULL DEFAULT 0,
+  updated_at    TIMESTAMPTZ DEFAULT now()
+);
+
+-- =============================================================
+-- 23. 常驻服务/权益（如「晋升仪式VIP服务」）
+-- 一次性购买、账号级永久生效；主键 (user_id, service_key) 天然防重复开通。
+-- =============================================================
+CREATE TABLE IF NOT EXISTS user_services (
+  user_id      BIGINT      NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  service_key  VARCHAR(64) NOT NULL,
+  price        BIGINT      NOT NULL DEFAULT 0,
+  purchased_at TIMESTAMPTZ DEFAULT now(),
+  PRIMARY KEY (user_id, service_key)
+);

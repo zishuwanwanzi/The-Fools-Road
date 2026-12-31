@@ -20,7 +20,9 @@ cd "$SRC"
 # 必须随包放进 server/data/，否则 seed 会因 ERR_MODULE_NOT_FOUND 失败。
 mkdir -p server/data
 cp src/data/compendium.js server/data/compendium.js
-tar czf "$TARBALL" --exclude=node_modules --exclude=.env --exclude=uploads server
+cp src/data/monsters.js server/data/monsters.js
+cp src/data/questionBank.js server/data/questionBank.js
+tar czf "$TARBALL" --exclude=node_modules --exclude=.env --exclude=uploads --exclude=__pycache__ --exclude=.venv server ml
 
 echo "==> 2/5 构建前端"
 npm run build >/dev/null
@@ -72,15 +74,90 @@ WHERE u.nickname IS NULL
 ALTER TABLE users ADD COLUMN IF NOT EXISTS coins BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS coins_frozen BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS coins_bank BIGINT NOT NULL DEFAULT 0;
+-- 管理端一次性下发失控值（NULL = 无待下发）
+ALTER TABLE users ADD COLUMN IF NOT EXISTS control_override INTEGER;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_ip VARCHAR(45);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar VARCHAR(255);
 SQL
+
+# AI 模型服务（Python FastAPI，端口 8001）：全自动配置，用户不用手动安装。
+# 1) 缺 python3 / venv 时自动 apt 安装；
+# 2) 优先用 /root/ml/.venv，失败退回系统 python3；
+# 3) 依赖缺就装（默认源失败自动换清华源）；
+# 4) 只有依赖真的能 import 才启动 pm2；最后 curl /health 自检。
+if [ -d /root/ml ]; then
+  cd /root/ml
+  ML_LOG="/root/ml/deploy-ml.log"
+  : > "$ML_LOG"
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      apt-get update -qq >> "$ML_LOG" 2>&1 || true
+      apt-get install -y -qq python3 python3-venv python3-pip >> "$ML_LOG" 2>&1 || true
+    fi
+  fi
+
+  ML_PY=""
+  if [ -x /root/ml/.venv/bin/python ]; then
+    ML_PY=/root/ml/.venv/bin/python
+  elif command -v python3 >/dev/null 2>&1 && python3 -m venv /root/ml/.venv >> "$ML_LOG" 2>&1 && [ -x /root/ml/.venv/bin/python ]; then
+    ML_PY=/root/ml/.venv/bin/python
+  else
+    # venv 失败：常见于缺 python3-venv，先尝试补装再重试一次
+    if command -v apt-get >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+      apt-get update -qq >> "$ML_LOG" 2>&1 || true
+      apt-get install -y -qq python3-venv python3-pip >> "$ML_LOG" 2>&1 || true
+      if python3 -m venv /root/ml/.venv >> "$ML_LOG" 2>&1 && [ -x /root/ml/.venv/bin/python ]; then
+        ML_PY=/root/ml/.venv/bin/python
+      fi
+    fi
+    if [ -z "$ML_PY" ] && command -v python3 >/dev/null 2>&1; then
+      ML_PY="$(command -v python3)"
+    fi
+  fi
+
+  ML_DEPS_OK=0
+  if [ -n "$ML_PY" ]; then
+    if ! "$ML_PY" -c "import fastapi, uvicorn, numpy, pydantic" >/dev/null 2>&1; then
+      if [ -x /root/ml/.venv/bin/pip ]; then
+        PIPC="/root/ml/.venv/bin/pip"
+      else
+        PIPC="$ML_PY -m pip"
+      fi
+      $PIPC install -q -r requirements.txt >> "$ML_LOG" 2>&1 || true
+      if ! "$ML_PY" -c "import fastapi, uvicorn, numpy, pydantic" >/dev/null 2>&1; then
+        $PIPC install -q -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt >> "$ML_LOG" 2>&1 || true
+      fi
+    fi
+    if "$ML_PY" -c "import fastapi, uvicorn, numpy, pydantic" >/dev/null 2>&1; then
+      ML_DEPS_OK=1
+    fi
+  fi
+
+  if [ "$ML_DEPS_OK" = "1" ]; then
+    pm2 delete foolroad-ml >/dev/null 2>&1 || true
+    pm2 start "$ML_PY" --name foolroad-ml --cwd /root/ml --interpreter none -- -m uvicorn app.main:app --host 127.0.0.1 --port 8001 >> "$ML_LOG" 2>&1 || true
+  else
+    pm2 delete foolroad-ml >/dev/null 2>&1 || true
+    echo "!! AI 模型依赖未能安装，详细日志见 /root/ml/deploy-ml.log"
+  fi
+fi
 
 # 重启后端服务
 pm2 restart foolroad-api
 pm2 save
 echo "DEPLOY_OK"
 REMOTE
+
+echo "==> 验证：AI 模型服务是否已启动"
+sleep 3
+MLH="$(ssh -o ControlPath=$CTL "$HOST" "curl -s -m 5 http://127.0.0.1:8001/health" 2>/dev/null || true)"
+if echo "$MLH" | grep -q '"ok":true'; then
+  echo "==> AI 模型服务正常运行（8001 端口），AI 功能可用"
+else
+  echo "!! AI 模型服务未启动：游戏其余功能不受影响"
+  echo "   可把服务器 /root/ml/deploy-ml.log 最后 20 行发给助手排查"
+fi
 
 $SSH -O exit "$HOST" >/dev/null 2>&1 || true
 

@@ -104,6 +104,52 @@ class IRT:
         return estimate_ability(responses, self.a, self.b, self.c, theta0=theta0, **kwargs)
 
 
+def online_theta_update(theta, responses, lr=0.1, epochs=20):
+    """在线能力更新（梯度上升），与服务端 JS 的 estimateTheta 口径一致。
+
+    参数：
+        theta：当前能力估计值。
+        responses：作答记录列表，每项含 b（难度）以及可选 a（区分度，默认 1）、
+                   c（猜测参数，默认 0）、correct（是否答对）。
+        lr / epochs：学习率与迭代轮数。
+    返回：更新后的能力 θ。
+    """
+    t = float(theta)
+    if not responses:
+        return t
+    for _ in range(max(0, int(epochs))):
+        grad = 0.0
+        for r in responses:
+            a = float(r.get('a', 1.0))
+            b = float(r.get('b', r.get('difficulty', 0.0)))
+            g = float(r.get('c', 0.0))
+            exp_term = float(np.exp(-a * (t - b)))
+            p = g + (1.0 - g) / (1.0 + exp_term)
+            p = min(max(p, 1e-9), 1.0 - 1e-9)
+            dp = (1.0 - g) * a * exp_term / ((1.0 + exp_term) ** 2)
+            correct = bool(r.get('correct', False))
+            grad += dp / p if correct else -dp / (1.0 - p)
+        t += lr * grad / len(responses)
+    return float(t)
+
+
+def select_next_difficulty(theta, difficulties, target_prob=0.7):
+    """从难度列表里选出「答对概率最接近 target_prob」的难度。"""
+    if not difficulties:
+        return None, None
+    best = difficulties[0]
+    best_gap = float('inf')
+    best_p = 0.0
+    for d in difficulties:
+        p = float(irt_probability(theta, 1.0, d, 0.0))
+        gap = abs(p - target_prob)
+        if gap < best_gap:
+            best_gap = gap
+            best = d
+            best_p = p
+    return best, best_p
+
+
 def _demo():
     print('== IRT 能力估计演示 ==')
     rng = np.random.default_rng(42)

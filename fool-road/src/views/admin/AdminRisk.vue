@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { getRiskEvents, getRiskConfig, saveRiskConfig, getRiskSameIp } from '../../data/admin'
+import { getRiskEvents, getRiskConfig, saveRiskConfig, getRiskSameIp, getAiAnomalies, runAiRiskScan } from '../../data/admin'
 
 const cfg = ref({ minSequence: 9, dailyTradeLimit: 100, dailyAmountLimit: 100000, priceDeviation: 5, ledgerSpikeThreshold: 100000 })
 const saved = ref(false)
@@ -17,14 +17,56 @@ const KIND_LABEL = {
   daily_limit: '单日限额',
   price_anomaly: '价格异常',
   amount_spike: '金额暴涨',
-  ip_collision: 'IP 关联'
+  ip_collision: 'IP 关联',
+  score_anomaly: '积分异常',
+  rapid_score: '刷分异常',
+  ai_anomaly: 'AI 异常'
 }
 const KIND_CLASS = {
   sequence_gate: 'cyan',
   daily_limit: 'gold',
   price_anomaly: 'red',
   amount_spike: 'gray',
-  ip_collision: 'gray'
+  ip_collision: 'gray',
+  score_anomaly: 'red',
+  rapid_score: 'red',
+  ai_anomaly: 'red'
+}
+
+// ===== AI 异常检测（隔离森林 / LOF，Python 模型服务） =====
+const aiMethod = ref('isolation')
+const aiList = ref([])
+const aiLoading = ref(false)
+const aiMsg = ref('')
+
+async function scanAi() {
+  if (aiLoading.value) return
+  aiLoading.value = true
+  aiMsg.value = ''
+  try {
+    aiList.value = await getAiAnomalies(aiMethod.value)
+    if (!aiList.value.length) aiMsg.value = '未发现 AI 判定的异常账号'
+  } catch (e) {
+    aiMsg.value = (e && e.message) || 'AI 模型服务不可用'
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function scanAiAndSave() {
+  if (aiLoading.value) return
+  aiLoading.value = true
+  aiMsg.value = ''
+  try {
+    const r = await runAiRiskScan(aiMethod.value)
+    aiMsg.value = `已写入 ${Number(r && r.count) || 0} 条 AI 风控事件`
+    aiList.value = await getAiAnomalies(aiMethod.value)
+    events.value = await getRiskEvents()
+  } catch (e) {
+    aiMsg.value = (e && e.message) || 'AI 模型服务不可用'
+  } finally {
+    aiLoading.value = false
+  }
 }
 
 async function load() {
@@ -120,6 +162,39 @@ const detailText = (d) => (typeof d === 'string' ? d : JSON.stringify(d || {}))
           </tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  <!-- AI 异常检测（隔离森林 / LOF） -->
+  <div class="adm-card">
+    <h3 class="adm-card-title">AI 异常检测 · 隔离森林 / LOF</h3>
+    <p class="adm-hint" style="margin-bottom: 12px">
+      用玩家积分、首答分、得分事件总数做特征，经标准化后交给 Python 模型服务识别离群账号。
+      「扫描」只查看结果，「扫描并写入风控事件」会把结果落库供审计留痕。
+    </p>
+    <div class="adm-toolbar" style="margin-bottom: 10px">
+      <select class="adm-select" style="width: auto" v-model="aiMethod">
+        <option value="isolation">隔离森林（Isolation Forest）</option>
+        <option value="lof">局部离群因子（LOF）</option>
+      </select>
+      <button class="adm-btn primary" :disabled="aiLoading" @click="scanAi">{{ aiLoading ? '扫描中…' : 'AI 扫描' }}</button>
+      <button class="adm-btn" :disabled="aiLoading" @click="scanAiAndSave">扫描并写入风控事件</button>
+    </div>
+    <div v-if="aiMsg" class="adm-hint">{{ aiMsg }}</div>
+    <div v-if="aiList.length">
+      <table class="adm-table">
+        <thead><tr><th>账号</th><th>积分</th><th>首答分</th><th>得分事件</th><th>异常分</th><th>方法</th></tr></thead>
+        <tbody>
+          <tr v-for="a in aiList" :key="a.userId + a.method">
+            <td>{{ a.account || a.userId }}</td>
+            <td class="num">{{ a.score }}</td>
+            <td class="num">{{ a.firstScore }}</td>
+            <td class="num">{{ a.events }}</td>
+            <td class="num">{{ a.anomalyScore }}</td>
+            <td><span class="adm-tag red">{{ a.method === 'lof' ? 'LOF' : '隔离森林' }}</span></td>
+          </tr>
+        </tbody>
+      </table>
     </div>
   </div>
 

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { useGame, markChapterCleared, allPriorCleared, unlockAchievement } from '../store/game'
+import { useGame, markChapterCleared, grantChapterLoot, allPriorCleared, unlockAchievement } from '../store/game'
 import { chapter8Scenes, chapter8Quizzes } from '../data/chapter8'
 import { resolveQuiz } from '../data/admin'
 import QuizPanel from './QuizPanel.vue'
@@ -60,6 +60,7 @@ function chooseEnding(code) {
 
 function finish() {
   markChapterCleared('chapter8', game.ending === 'A' ? 0 : null)
+  grantChapterLoot('chapter8')
   game.progress = 'chapter8'
   router.push({ path: '/chapter-clear', query: { chapter: 'chapter8' } })
 }

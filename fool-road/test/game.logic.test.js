@@ -253,3 +253,64 @@ describe('首答判定与每题统计', () => {
     assert.equal(st.subject, '算法')
   })
 })
+
+describe('爬塔进度 markTowerCleared', () => {
+  test('通关更高层：towerHighest 只增不减', () => {
+    const s = game.useGame()
+    s.towerHighest = 0
+    game.markTowerCleared(1)
+    assert.equal(s.towerHighest, 1)
+    game.markTowerCleared(3)
+    assert.equal(s.towerHighest, 3)
+    // 重复通关低层不倒退
+    game.markTowerCleared(2)
+    assert.equal(s.towerHighest, 3)
+  })
+
+  test('非法楼层不改变进度', () => {
+    const s = game.useGame()
+    s.towerHighest = 0
+    game.markTowerCleared(0)
+    game.markTowerCleared(-1)
+    assert.equal(s.towerHighest, 0)
+  })
+
+  test('resetGame 后回到默认 0', () => {
+    const s = game.useGame()
+    s.towerHighest = 8
+    game.resetGame()
+    assert.equal(s.towerHighest, 0)
+  })
+})
+
+describe('封印室错题订正（门槛 2 次）', () => {
+  test('连续答对 2 次即订正完成（mastered=true），且错题记录保留', () => {
+    const s = game.useGame()
+    assert.equal(game.MASTERY_THRESHOLD, 2)
+    game.recordWrong({ subject: '数据结构', question: '二分查找的前提是？', answer: 'B', options: [] })
+    const key = s.wrongBook[0].key
+    game.reviewWrong(key, true)
+    assert.equal(s.wrongBook[0].mastery, 1)
+    assert.equal(s.wrongBook[0].mastered, false)
+    game.reviewWrong(key, true)
+    assert.equal(s.wrongBook[0].mastery, 2)
+    assert.equal(s.wrongBook[0].mastered, true)
+    // 订正完成后记录仍在错题本中（可回顾「曾经错过」）
+    assert.equal(s.wrongBook.length, 1)
+    assert.equal(s.wrongBook[0].wrongCount, 1)
+    assert.equal(s.wrongBook[0].question, '二分查找的前提是？')
+  })
+
+  test('订正完成后再答错：重新进入待订正并累加错误次数', () => {
+    const s = game.useGame()
+    game.recordWrong({ subject: '操作系统', question: '死锁的四个条件？', answer: 'A' })
+    const key = s.wrongBook[0].key
+    game.reviewWrong(key, true)
+    game.reviewWrong(key, true)
+    assert.equal(s.wrongBook[0].mastered, true)
+    game.reviewWrong(key, false)
+    assert.equal(s.wrongBook[0].mastered, false)
+    assert.equal(s.wrongBook[0].mastery, 0)
+    assert.equal(s.wrongBook[0].wrongCount, 2)
+  })
+})

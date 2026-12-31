@@ -9,6 +9,7 @@ import { chapter6Quizzes } from '../chapter6'
 import { chapter7Quizzes } from '../chapter7'
 import { chapter8Quizzes } from '../chapter8'
 import { chapters } from '../chapters'
+import { questionBank } from '../questionBank'
 
 const BANKS = {
   chapter1: chapter1Quizzes,
@@ -43,6 +44,18 @@ export function buildQuestionCorpus() {
         }
       }
     }
+  }
+  // 追加 408 选择题题库：让「相似题推荐」语料更充足（原本只有章节题约 80 条）
+  for (const q of questionBank) {
+    corpus.push({
+      id: `bank:${q.id}`,
+      chapterId: 'bank',
+      chapterNo: '408题库',
+      quizKey: q.id,
+      mode: 'bank',
+      subject: q.subject || '',
+      text: q.question
+    })
   }
   return corpus
 }

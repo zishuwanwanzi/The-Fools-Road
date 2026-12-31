@@ -153,6 +153,25 @@ export async function unfreezeCoins(client, userId, amount) {
 
 // 结算托管金币：买家冻结金 → 卖家（净额）+ 系统手续费。
 // 买家金币不变、托管减少；卖家金币增加。总账仍平衡。
+// 开户礼：注册即到账的启动金，所有入口共用同一份幂等补发逻辑。
+export const WELCOME_BONUS = 2000
+
+// 事务内调用：给未领过开户礼的玩家补发，幂等。
+// 先 FOR UPDATE 锁用户行再判定，杜绝并发重复发放；领过则返回 false。
+export async function ensureWelcomeBonus(client, userId) {
+  await lockUser(client, userId)
+  const got = await client.query(
+    "SELECT 1 FROM coin_ledger WHERE account = $1 AND reason = 'welcome_bonus' LIMIT 1",
+    [`user:${userId}`]
+  )
+  if (got.rowCount > 0) return false
+  const txn = await client.query(
+    "INSERT INTO txns (type, status) VALUES ('welcome_bonus', 'done') RETURNING id"
+  )
+  await creditLocked(client, userId, txn.rows[0].id, WELCOME_BONUS, 'welcome_bonus', SYSTEM_ACCOUNTS.faucet, null)
+  return true
+}
+
 export async function settleFrozenToSeller(client, buyerId, sellerId, amount, fee, txnId, reason, refId = null) {
   assertPositiveAmount(amount)
   if (Number(fee) < 0) throw httpError('手续费不能为负', 'BAD_FEE', 400)

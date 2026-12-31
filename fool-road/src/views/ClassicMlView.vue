@@ -234,7 +234,7 @@ const back = () => router.push('/ml-lab')
 </template>
 
 <style scoped>
-.cm { min-height: 100vh; }
+.cm { height: 100%; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 .cm-head { display: flex; align-items: center; gap: 16px; padding: 20px 28px; border-bottom: 1px solid rgba(201,164,92,0.15); }
 .cm-title h2 { margin: 0; font-family: var(--serif); color: var(--paper); font-size: 20px; }
 .cm-title p { margin: 2px 0 0; color: var(--gold); font-size: 12px; opacity: 0.8; }

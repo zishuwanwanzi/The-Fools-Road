@@ -1,10 +1,13 @@
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
-import { query, queryOne } from '../db.js'
+import { query, queryOne, withTransaction } from '../db.js'
 import { authAdmin } from '../middleware/auth.js'
 import { sameIpAccounts, getRiskConfig, clearRiskCache } from '../services/risk.js'
 import * as duelSvc from '../services/duel.js'
+import { creditLocked, SYSTEM_ACCOUNTS } from '../services/wallet.js'
 import { getRequestStats, dbTotals } from '../middleware/logger.js'
+import { composePaper } from '../services/paper.js'
+import { aiPlayerClusters } from '../services/analysisAi.js'
 
 const router = Router()
 router.use(authAdmin)
@@ -350,9 +353,12 @@ router.get('/players', async (req, res, next) => {
               COALESCE(s.data->>'ending', '') AS ending,
               COALESCE((SELECT count(*) FROM jsonb_object_keys(COALESCE(s.data->'chapterProgress', '{}'::jsonb))), 0)::int AS "chaptersTouched",
               COALESCE((SELECT count(*) FROM jsonb_object_keys(COALESCE(s.data->'chapterProgress', '{}'::jsonb)) k
-                        WHERE COALESCE(s.data->'chapterProgress'->k->>'cleared', 'false') = 'true'), 0)::int AS "chaptersCleared"
+                        WHERE COALESCE(s.data->'chapterProgress'->k->>'cleared', 'false') = 'true'), 0)::int AS "chaptersCleared",
+              COALESCE(t.highest_floor, 0)::int AS "towerHighest",
+              COALESCE(t.total_clears, 0)::int AS "towerClears"
        FROM users u
        LEFT JOIN saves s ON s.user_id = u.id
+       LEFT JOIN tower_progress t ON t.user_id = u.id
        ORDER BY u.created_at DESC LIMIT 500`
     )
     res.json({ list })
@@ -379,8 +385,12 @@ router.get('/players/:id/save', async (req, res, next) => {
     const s = await queryOne(
       'SELECT progress, data, updated_at AS "updatedAt" FROM saves WHERE user_id = $1', [id]
     )
+    const t = await queryOne(
+      'SELECT highest_floor AS "highestFloor", total_clears AS "totalClears", updated_at AS "updatedAt" FROM tower_progress WHERE user_id = $1', [id]
+    )
+    const tower = t ? { highestFloor: Number(t.highestFloor), totalClears: Number(t.totalClears), updatedAt: t.updatedAt } : null
     const save = s ? { progress: s.progress, updatedAt: s.updatedAt, summary: summarizeSave(s.data), raw: s.data } : null
-    res.json({ user, save })
+    res.json({ user, save, tower })
   } catch (e) { next(e) }
 })
 
@@ -392,6 +402,49 @@ router.post('/reset-password', async (req, res, next) => {
     const r = await queryOne('UPDATE users SET password_hash=$1, updated_at=now() WHERE account=$2 RETURNING id', [hash, account])
     if (!r) return res.status(404).json({ error: '账号不存在' })
     await audit(req.admin, '重置密码', { account })
+    res.json({ ok: true })
+  } catch (e) { next(e) }
+})
+
+// 为单个玩家发放金币（事务 + 复式记账，faucet 产出）
+router.post('/players/:id/coins', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    if (!Number.isInteger(id)) return res.status(400).json({ error: '无效的玩家 id' })
+    const amount = Math.floor(Number((req.body || {}).amount))
+    if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: '金额必须为正整数' })
+    if (amount > 1_000_000) return res.status(400).json({ error: '单次发放不能超过 100 万' })
+
+    const balance = await withTransaction(async (client) => {
+      const txn = await client.query(
+        "INSERT INTO txns (type, status) VALUES ('admin_grant', 'done') RETURNING id"
+      )
+      return creditLocked(client, id, txn.rows[0].id, amount, 'admin_grant', SYSTEM_ACCOUNTS.faucet, null)
+    })
+    await audit(req.admin, '发放金币', { userId: id, amount })
+    res.json({ ok: true, data: { balance } })
+  } catch (e) {
+    if (e && e.code === 'USER_NOT_FOUND') return res.status(404).json({ error: '玩家不存在' })
+    next(e)
+  }
+})
+
+// 下发失控值（一次性）：玩家端下次读取 /auth/me 时应用并回执清空，
+// 不做持久字段覆盖，避免与玩家本地的云存档上传互相打架
+router.post('/players/:id/control', async (req, res, next) => {
+  try {
+    const id = Number(req.params.id)
+    if (!Number.isInteger(id)) return res.status(400).json({ error: '无效的玩家 id' })
+    const value = Math.floor(Number((req.body || {}).value))
+    if (!Number.isFinite(value) || value < 0 || value > 100) {
+      return res.status(400).json({ error: '失控值需在 0–100 之间' })
+    }
+    const r = await queryOne(
+      'UPDATE users SET control_override = $2, updated_at = now() WHERE id = $1 RETURNING id',
+      [id, value]
+    )
+    if (!r) return res.status(404).json({ error: '玩家不存在' })
+    await audit(req.admin, '下发失控值', { userId: id, value })
     res.json({ ok: true })
   } catch (e) { next(e) }
 })
@@ -493,6 +546,24 @@ router.get('/market/listings', async (req, res, next) => {
        ORDER BY l.created_at DESC LIMIT 200`
     )
     res.json({ list })
+  } catch (e) { next(e) }
+})
+
+// ---------- AI 智能组卷（遗传算法） ----------
+// body: { scores[], difficulties[], targetScore, targetDifficulty, ... }
+router.post('/paper/compose', async (req, res, next) => {
+  try {
+    const data = await composePaper(req.body || {})
+    res.json({ ok: true, data })
+  } catch (e) { next(e) }
+})
+
+// ---------- AI 玩家分群 / 学情分析（KMeans + PCA） ----------
+router.get('/analysis/ai-clusters', async (req, res, next) => {
+  try {
+    const k = Number(req.query.k) > 0 ? Number(req.query.k) : 3
+    const data = await aiPlayerClusters(undefined, { k })
+    res.json({ ok: true, data })
   } catch (e) { next(e) }
 })
 

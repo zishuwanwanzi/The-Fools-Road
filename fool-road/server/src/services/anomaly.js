@@ -1,4 +1,6 @@
 import { query } from '../db.js'
+import { config } from '../config.js'
+import { callMl } from './ai/client.js'
 
 // 反作弊异常检测：基于 z-score（标准分）识别刷分异常。
 // 纯统计层，只读 users / score_events、写 risk_events，玩家无感知。
@@ -92,6 +94,81 @@ export async function detectRapidScores(db = { query }, { windowMs = 60000, minE
     if (z > threshold) {
       out.push({ userId: Number(x.user_id), account: x.account || '', events, zScore: round(z) })
     }
+  }
+  return out
+}
+
+// ===== AI 异常检测（隔离森林 / LOF，本次接入）=====
+// 按列 z-score 标准化：消除量纲差异；某列无波动（std=0）时该列置 0，
+// 避免全零列干扰隔离森林/LOF 的距离计算。
+export function standardizeColumns(rows) {
+  const n = rows.length
+  if (!n) return []
+  const d = rows[0].length
+  const means = []
+  const stds = []
+  for (let j = 0; j < d; j++) {
+    let sum = 0
+    for (const r of rows) sum += Number(r[j]) || 0
+    const mean = sum / n
+    let sq = 0
+    for (const r of rows) {
+      const x = (Number(r[j]) || 0) - mean
+      sq += x * x
+    }
+    means.push(mean)
+    stds.push(Math.sqrt(sq / n))
+  }
+  return rows.map((r) => r.map((x, j) => (stds[j] ? ((Number(x) || 0) - means[j]) / stds[j] : 0)))
+}
+
+// 调 Python /anomaly/detect；阈值收敛在 Node 侧显式给出，
+// 避免 /anomaly/detect 因 contamination 固定比例把正常账号也标成异常。
+async function mlDetectAnomalies(points, method) {
+  const data = await callMl(config.mlUrl, '/anomaly/detect', {
+    points,
+    method,
+    threshold: method === 'lof' ? 1.5 : 0.6,
+    contamination: 0.1,
+    seed: 42
+  }, 3000)
+  return {
+    scores: Array.isArray(data.scores) ? data.scores : [],
+    labels: Array.isArray(data.labels) ? data.labels : []
+  }
+}
+
+// AI 异常检测：读取玩家积分 / 首答分 / 得分事件总数，标准化后交给 Python 隔离森林或 LOF。
+// 仅返回被判定为异常的账号，供管理员排查；不直接写库（由路由决定是否落 risk_events）。
+export async function detectAiAnomalies(db = { query }, { method = 'isolation', detect = mlDetectAnomalies } = {}) {
+  const r = await db.query(
+    `SELECT u.id, u.account, u.score, u.first_score, COALESCE(e.events, 0) AS events
+     FROM users u
+     LEFT JOIN (
+       SELECT user_id, count(*)::int AS events FROM score_events GROUP BY user_id
+     ) e ON e.user_id = u.id
+     ORDER BY u.id`
+  )
+  const users = rowsOf(r)
+  if (users.length < 3) return []
+  const raw = users.map((u) => [Number(u.score) || 0, Number(u.first_score) || 0, Number(u.events) || 0])
+  const points = standardizeColumns(raw)
+  const res = await detect(points, method)
+  const labels = res.labels || []
+  const scores = res.scores || []
+  const out = []
+  for (let i = 0; i < users.length; i++) {
+    if (Number(labels[i]) !== 1) continue
+    const u = users[i]
+    out.push({
+      userId: Number(u.id),
+      account: u.account || '',
+      score: Number(u.score) || 0,
+      firstScore: Number(u.first_score) || 0,
+      events: Number(u.events) || 0,
+      anomalyScore: round(Number(scores[i]) || 0),
+      method
+    })
   }
   return out
 }

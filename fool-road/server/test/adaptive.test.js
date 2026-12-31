@@ -98,3 +98,52 @@ describe('selectDifficulty', () => {
     assert.ok(dHigh > dLow, `高能力应选更难（${dHigh} > ${dLow}）`)
   })
 })
+
+describe('Python IRT 接入与降级', () => {
+  test('updateAbility 优先使用 remote 返回的 θ 并落库', async () => {
+    const c = mockClient()
+    c.enqueue(row([{ theta: 0.2 }])) // getAbility
+    c.enqueue(row([])) // UPSERT
+    let called = false
+    const remote = async (theta, responses) => {
+      called = true
+      assert.equal(theta, 0.2)
+      assert.equal(responses[0].difficulty, 1)
+      assert.equal(responses[0].correct, true)
+      return 1.234
+    }
+    const r = await updateAbility(c, { userId: 7, subject: 'algorithm', difficulty: 1, correct: true, remote })
+    assert.equal(called, true)
+    assert.equal(r.theta, 1.234)
+    const upsert = c.calls.find((q) => q.text.includes('ON CONFLICT (user_id, subject)'))
+    assert.deepEqual(upsert.params, [7, 'algorithm', 1.234])
+  })
+
+  test('remote 失败时降级 JS estimateTheta，不阻断落库', async () => {
+    const c = mockClient()
+    c.enqueue(row([{ theta: 0 }])) // getAbility
+    c.enqueue(row([])) // UPSERT
+    const remote = async () => { throw Object.assign(new Error('ml down'), { code: 'ML_SERVICE_UNAVAILABLE' }) }
+    const r = await updateAbility(c, { userId: 7, subject: 'os', difficulty: 1, correct: true, remote })
+    assert.ok(r.theta > 0, '降级后仍应完成能力更新')
+    assert.equal(c.calls.filter((q) => q.text.includes('ability_estimates')).length, 2)
+  })
+
+  test('selectDifficulty 优先使用 remote，异常时降级 JS', async () => {
+    const c1 = mockClient()
+    c1.enqueue(row([{ theta: 0 }]))
+    const chosen = await selectDifficulty(c1, {
+      userId: 7, subject: 'dataStructure', difficulties: [-2, -1, 0, 1, 2],
+      remote: async () => 2
+    })
+    assert.equal(chosen, 2)
+
+    const c2 = mockClient()
+    c2.enqueue(row([{ theta: 0 }]))
+    const fallback = await selectDifficulty(c2, {
+      userId: 7, subject: 'dataStructure', difficulties: [-2, -1, 0, 1, 2],
+      remote: async () => { throw new Error('ml down') }
+    })
+    assert.equal(fallback, -1) // JS 口径：θ=0 时 -1 的答对概率 0.731 最接近 0.7
+  })
+})

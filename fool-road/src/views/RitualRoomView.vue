@@ -2,10 +2,10 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  useGame, completeAscension, failAscension, doTransfer, doRemake, chapterMastery, pushToast, checkAscensionAgainst, resetChapterProgress
+  useGame, completeAscension, failAscension, doTransfer, doRemake, chapterMastery, pushToast, checkAscensionAgainst, resetChapterProgress, syncWallet
 } from '../store/game'
 import { api, hasUserToken } from '../api'
-import { getAscensionSet, getDistractors } from '../data/ascension'
+import { getAscensionSet, getDistractors, buildMaterialCandidates, missingForPurchase } from '../data/ascension'
 import { RITUALS, getRitualQuiz } from '../data/ritual'
 import { professions } from '../data/professions'
 import { tarotList } from '../data/tarot'
@@ -60,29 +60,54 @@ const distractors = ref([])       // 本次提交的干扰材料名（非晋升�
 const targetSet = computed(() => (pendingRitual.value ? getAscensionSet(game.profession, pendingRitual.value.to) : null))
 // 古灵阁服务端背包（材料真实来源）；离线时降级到本地背包
 const serverInv = ref([])
-const invMap = computed(() => Object.fromEntries(serverInv.value.map((i) => [i.name, i.quantity])))
 async function loadServerInv() {
   if (!hasUserToken()) return
   try {
     const r = await api.gulingge.inventory()
     serverInv.value = r.data.list || []
-  } catch { /* 离线降级：本地背包 */ }
+  } catch {
+    // 离线降级：本地背包；同时提示，避免玩家误以为材料丢失
+    pushToast('读取古灵阁背包失败，请检查网络后重试', 'error')
+  }
 }
+// 服务端物品 itemId（职业:序列:potion / main:i / aux:i）→ 材料角色
+function roleOf(i) {
+  if (i.category === 'potion' || i.type === 'potion') return 'potion'
+  const id = i.itemId || ''
+  if (id.includes(':main:')) return 'main'
+  if (id.includes(':aux:')) return 'aux'
+  return i.role || 'material'
+}
+
 // 背包中可提交的物品（魔药 + 材料，封印物不参与晋升）
 const invSubmitItems = computed(() => {
   if (serverInv.value.length || hasUserToken()) {
     return serverInv.value
       .filter((i) => i.category === 'potion' || i.category === 'material')
-      .map((i) => ({ name: i.name, type: i.category, role: null, qty: i.quantity }))
+      .map((i) => ({ name: i.name, type: i.category, role: roleOf(i), qty: i.quantity }))
   }
   return Object.values(game.inventory.items).filter((i) => i.type === 'potion' || i.type === 'material')
 })
 
-// 候选材料池：背包真实材料 + 4 个干扰项（选项数多于正确答案，考验分辨）
+// 材料校验用的库存映射：登录走古灵阁服务端背包，未登录降级本地背包
+// 同名不同 itemId 的材料按名称累加数量，避免 Object.fromEntries 相互覆盖
+const invMap = computed(() => {
+  const map = {}
+  const list = hasUserToken()
+    ? serverInv.value.map((i) => ({ name: i.name, qty: i.quantity }))
+    : invSubmitItems.value.map((i) => ({ name: i.name, qty: i.qty }))
+  for (const it of list) map[it.name] = (map[it.name] || 0) + Number(it.qty || 0)
+  return map
+})
+
+const roleIcon = { potion: '⚗', main: '◆', aux: '◇' }
+
+// 候选材料池：本次晋升所需材料（必出，即使尚未持有）+ 背包已有材料 + 4 个干扰项
+// 不能只显示已持有材料，否则没买材料时所需项根本不在选项里，玩家永远无法通过校验
 const candidateItems = computed(() => {
-  const real = invSubmitItems.value.map((it) => ({ name: it.name, real: true, icon: it.type === 'potion' ? '⚗' : (it.role === 'main' ? '◆' : '◇'), qty: it.qty }))
-  const fake = distractors.value.map((name) => ({ name, real: false, icon: '◇', qty: null }))
-  return [...real, ...fake]
+  if (!pendingRitual.value) return []
+  return buildMaterialCandidates(game.profession, pendingRitual.value.to, invSubmitItems.value, distractors.value)
+    .map((it) => ({ ...it, icon: roleIcon[it.role] || '◇' }))
 })
 
 // 校验失败提示（只说到类别层面，保留解谜感）
@@ -126,14 +151,154 @@ function toggleSelect(name) {
   else selected.value.push(name)
 }
 
-function submitMaterials() {
-  if (!pendingRitual.value) return
-  const res = checkAscensionAgainst(invMap.value, game.profession, pendingRitual.value.to, selected.value)
-  checkResult.value = res
-  if (res.pass) {
-    pendingRequired.value = res.required // 校验通过，晋升成功时统一扣除
+const checking = ref(false)
+async function submitMaterials() {
+  if (!pendingRitual.value || checking.value) return
+  checking.value = true
+  try {
+    // 以服务端背包为准：每次校验前刷新，避免玩家刚在古灵阁购齐却读到旧库存
+    if (hasUserToken()) await loadServerInv()
+    const res = checkAscensionAgainst(invMap.value, game.profession, pendingRitual.value.to, selected.value)
+    checkResult.value = res
+    if (res.pass) {
+      pendingRequired.value = res.required // 校验通过，晋升成功时统一扣除
+      submitting.value = false
+      beginQuiz(submitMode.value)
+    }
+  } finally {
+    checking.value = false
+  }
+}
+
+// 未持有/数量不足的材料：引导去古灵阁柜台购买
+const needBuy = computed(() => !!checkResult.value && !checkResult.value.pass && checkResult.value.insufficient.length > 0)
+
+// ===== 一键打包所需材料前往古灵阁 =====
+const packing = ref(false)
+function newKey(prefix) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+async function packAndGo() {
+  if (!pendingRitual.value || packing.value) return
+  if (!hasUserToken()) {
+    pushToast('请先登录后再使用一键打包', 'error')
+    return
+  }
+  packing.value = true
+  try {
+    await loadServerInv()
+    const r = await api.gulingge.ascensionRequirements(game.profession, pendingRitual.value.to)
+    const requirements = (r && r.data && r.data.list) || []
+    if (!requirements.length) {
+      pushToast('未找到本次晋升的配方，请确认职业与序列', 'error')
+      return
+    }
+    const missing = missingForPurchase(requirements, serverInv.value)
+    if (!missing.length) {
+      pushToast('本次晋升所需材料已齐备，无需购买', 'info')
+      return
+    }
+    // 与购物车现有数量对齐，避免重复点击把同件材料叠加多份
+    const cartRes = await api.cart.list()
+    const inCart = new Map(((cartRes && cartRes.data && cartRes.data.list) || []).map((c) => [c.itemId, Number(c.quantity) || 0]))
+    let addedKinds = 0
+    for (const it of missing) {
+      const have = inCart.get(it.itemId) || 0
+      if (have < it.qty) {
+        await api.cart.add(it.itemId, it.qty - have)
+        addedKinds += 1
+      }
+    }
+    pushToast(addedKinds ? `已将 ${missing.length} 种晋升材料打包加入购物车` : '所需材料已在购物车中', 'loot')
+    router.push({
+      path: '/gulingge',
+      query: { tab: 'cart', pack: 'ascension', career: game.profession, seq: String(pendingRitual.value.to) }
+    })
+  } catch (e) {
+    pushToast((e && e.message) || '一键打包失败，请稍后重试', 'error')
+  } finally {
+    packing.value = false
+  }
+}
+
+// ===== 晋升仪式VIP服务：开通后材料齐全可一键晋升 =====
+const vip = ref({ key: 'ascension_vip', name: '晋升仪式VIP服务', price: 888, owned: false })
+const buyingVip = ref(false)
+const vipAscending = ref(false)
+const usedVip = ref(false)
+
+async function loadVip() {
+  if (!hasUserToken()) return
+  try {
+    const r = await api.gulingge.ascensionVip()
+    if (r && r.data) vip.value = { ...vip.value, ...r.data }
+  } catch { /* 离线/接口不可用：保持未开通，不阻断普通晋升流程 */ }
+}
+
+async function buyVip() {
+  if (buyingVip.value || vip.value.owned) return
+  if (!hasUserToken()) {
+    pushToast('请先登录后再购买晋升仪式VIP服务', 'error')
+    return
+  }
+  buyingVip.value = true
+  try {
+    const r = await api.gulingge.purchaseAscensionVip(newKey('asc-vip'))
+    const d = (r && r.data) || {}
+    vip.value = { ...vip.value, owned: true }
+    await syncWallet()
+    pushToast(d.alreadyOwned ? '已开通晋升仪式VIP服务' : `已开通晋升仪式VIP服务 · 花费 ${d.price} 金币`, 'achieve')
+  } catch (e) {
+    pushToast((e && e.message) || '购买VIP服务失败', 'error')
+  } finally {
+    buyingVip.value = false
+  }
+}
+
+// 本次晋升所需材料是否已在古灵阁背包中集齐（VIP一键晋升的前置条件）
+const vipMaterialsReady = computed(() => {
+  if (!pendingRitual.value) return false
+  const set = getAscensionSet(game.profession, pendingRitual.value.to)
+  if (!set) return false
+  const required = [set.potion, ...set.main, ...set.aux]
+  return checkAscensionAgainst(invMap.value, game.profession, pendingRitual.value.to, required).pass
+})
+
+// VIP一键晋升：服务端校验VIP权益并扣除全部配方材料，成功后直接完成晋升（免答仪式题）
+async function vipInstantAscend() {
+  if (!pendingRitual.value || vipAscending.value) return
+  if (!vip.value.owned) {
+    pushToast('请先购买晋升仪式VIP服务', 'error')
+    return
+  }
+  if (!hasUserToken()) {
+    pushToast('请先登录后再使用VIP一键晋升', 'error')
+    return
+  }
+  if (!vipMaterialsReady.value) {
+    pushToast('晋升材料尚未集齐，请先购齐材料', 'error')
+    return
+  }
+  const ritual = pendingRitual.value
+  vipAscending.value = true
+  try {
+    await api.gulingge.ascensionVipUpgrade(game.profession, ritual.to, newKey('asc-up'))
+    activeRitual.value = ritual
     submitting.value = false
-    beginQuiz(submitMode.value)
+    selected.value = []
+    checkResult.value = null
+    mode.value = 'vip'
+    usedVip.value = true
+    completeAscension(ritual.id, ritual.to)
+    finished.value = true
+    success.value = true
+    fx.value = 'ascend'
+    setTimeout(() => { if (fx.value === 'ascend') fx.value = '' }, 2600)
+  } catch (e) {
+    pushToast((e && e.message) || '一键晋升失败，请确认材料齐全', 'error')
+    await loadServerInv()
+  } finally {
+    vipAscending.value = false
   }
 }
 
@@ -184,10 +349,15 @@ async function finishAscension() {
     setTimeout(() => { if (fx.value === 'ascend') fx.value = '' }, 2600)
   } catch (e) {
     pushToast('材料扣除失败：' + ((e && e.message) || '请确认已在古灵阁购齐材料'), 'error')
-    // 退回最后一步，补齐材料后重新提交，避免卡在结算态
-    stepIndex.value = Math.max(0, (quiz.value ? quiz.value.steps.length : 1) - 1)
+    // 材料不足/库存变化：退回材料提交阶段并刷新背包，补齐后可重新走仪式
+    mode.value = ''
+    quiz.value = null
+    stepIndex.value = 0
     picked.value = ''
     stepResult.value = null
+    finished.value = false
+    success.value = false
+    await start(submitMode.value)
   } finally {
     finalizing.value = false
   }
@@ -196,6 +366,7 @@ function reset() {
   mode.value = ''; quiz.value = null; activeRitual.value = null; stepIndex.value = 0; picked.value = ''
   stepResult.value = null; finished.value = false; success.value = false; fx.value = ''
   submitting.value = false; finalizing.value = false; loadingInv.value = false; submitMode.value = ''; selected.value = []; checkResult.value = null; pendingRequired.value = []; distractors.value = []
+  usedVip.value = false
 }
 
 const transferTarget = ref('')
@@ -239,6 +410,10 @@ const subjectMastery = ref([])
 const masteryLoaded = ref(false)
 onMounted(async () => {
   if (!hasUserToken()) return
+  // 进入仪式室即同步服务端背包、钱包与VIP状态，供「一键打包」与「VIP一键晋升」使用
+  loadServerInv()
+  loadVip()
+  syncWallet()
   try {
     const r = await api.ai.mastery()
     subjectMastery.value = r.data.mastery || []
@@ -272,6 +447,23 @@ function subjectStrong(s) {
         <span>灵性 {{ game.spirituality }} / {{ game.spiritualityMax }}</span>
         <span>失控值 {{ game.lossOfControl }}</span>
         <span>积分 {{ game.score }}</span>
+      </div>
+    </div>
+
+    <!-- 愚者洞察 · 八门学科掌握度（AI 知识追踪，登录即显示，常驻仪式室） -->
+    <div v-if="masteryLoaded" class="subject-insight subject-insight-top">
+      <div class="insight-title">
+        <h4>愚者洞察 · 八门学科（AI 知识追踪）</h4>
+        <p>灰雾低语，为你指明尚未纯熟的途径</p>
+      </div>
+      <div class="subject-grid">
+        <div v-for="s in subjectMastery" :key="s.kpId" class="subject-item" :class="{ strong: subjectStrong(s) }">
+          <div class="subject-head">
+            <span class="subject-name">{{ s.name }}</span>
+            <span class="subject-pct">{{ subjectPercent(s.mastery) }}%</span>
+          </div>
+          <div class="subject-bar"><i :style="{ width: subjectPercent(s.mastery) + '%' }"></i></div>
+        </div>
       </div>
     </div>
 
@@ -310,9 +502,17 @@ function subjectStrong(s) {
           </div>
 
           <!-- 提示仅给序列名称，不透露材料清单 -->
-          <p class="submit-hint">材料之名已隐于灰雾。请前往藏书室「途径全典」查阅本次晋升所需，再回到此处勾选提交。</p>
+          <p class="submit-hint">材料之名已隐于灰雾。请前往藏书室「途径全典」查阅本次晋升所需，并在古灵阁柜台购齐材料后，再回到此处勾选提交。</p>
 
-          <!-- 候选材料：背包真实材料 + 干扰项 -->
+          <!-- VIP 一键晋升 -->
+          <div v-if="vip.owned" class="vip-bar">
+            <span>✦ 晋升仪式VIP服务已开通{{ vipMaterialsReady ? '，材料已齐全，可一键晋升' : '，材料尚未齐全' }}</span>
+            <button class="btn-gold" :disabled="vipAscending || !vipMaterialsReady" @click="vipInstantAscend">
+              {{ vipAscending ? '晋升中…' : (vipMaterialsReady ? '一键晋升' : '材料未齐') }}
+            </button>
+          </div>
+
+          <!-- 候选材料：本次所需材料（必出）+ 背包已有材料 + 干扰项 -->
           <div class="pick-list">
             <p class="pick-title">勾选本次晋升所需（可多选，选项含干扰项）</p>
             <div v-if="loadingInv" class="pick-empty">灰雾翻涌，正在读取背包中的材料……</div>
@@ -321,20 +521,24 @@ function subjectStrong(s) {
                 :class="{ on: selected.includes(it.name) }" @click="toggleSelect(it.name)">
                 <span class="pick-icon">{{ it.icon }}</span>
                 <span class="pick-name">{{ it.name }}</span>
-                <span v-if="it.qty" class="pick-qty">×{{ it.qty }}</span>
+                <span v-if="it.owned" class="pick-qty">×{{ it.qty }}</span>
+                <span v-else class="pick-lack">未持有</span>
               </button>
             </div>
-            <div v-else class="pick-empty">背包中暂无魔药或非凡材料，请先通关对应章节获取。</div>
+            <div v-else class="pick-empty">未能读取本次晋升的配方，请确认职业与序列后重试。</div>
           </div>
 
           <!-- 校验失败提示 -->
           <div v-if="checkResult && !checkResult.pass" class="check-fail">
             <p v-for="h in failHints" :key="h">· {{ h }}</p>
-            <p class="cf-sub">材料不全或有误，可前往藏书室查阅晋升资料后重试。</p>
+            <p v-if="needBuy" class="cf-sub">标为「未持有」的材料需前往古灵阁柜台购买，购齐后再回来勾选提交。</p>
+            <p v-else class="cf-sub">材料不全或有误，可前往藏书室查阅晋升资料后重试。</p>
+            <button v-if="needBuy" class="btn-gold" :disabled="packing" @click="packAndGo">{{ packing ? '打包中…' : '一键打包前往古灵阁购买' }}</button>
           </div>
 
           <div class="submit-actions">
-            <button class="btn-gold" :disabled="!selected.length" @click="submitMaterials">提交校验</button>
+            <button class="btn-gold" :disabled="!selected.length || checking" @click="submitMaterials">{{ checking ? '校验中…' : '提交校验' }}</button>
+            <button class="btn-ghost" :disabled="packing" @click="packAndGo">{{ packing ? '打包中…' : '一键打包所需材料前往古灵阁' }}</button>
             <button class="btn-ghost" @click="router.push('/library/compendium')">前往藏书室查资料</button>
             <button class="btn-ghost" @click="backToIntro">返回</button>
           </div>
@@ -356,27 +560,29 @@ function subjectStrong(s) {
             <em>{{ ready ? '（已达标）' : '（需 ≥ ' + Math.round(THRESHOLD * 100) + '%）' }}</em>
           </div>
 
-          <!-- 愚者洞察 · 八门学科掌握度（仅展示，晋升仍以本章掌握度为准） -->
-          <div v-if="masteryLoaded" class="subject-insight">
-            <div class="insight-title">
-              <h4>愚者洞察 · 八门学科</h4>
-              <p>灰雾低语，为你指明尚未纯熟的途径</p>
-            </div>
-            <div class="subject-grid">
-              <div v-for="s in subjectMastery" :key="s.kpId" class="subject-item" :class="{ strong: subjectStrong(s) }">
-                <div class="subject-head">
-                  <span class="subject-name">{{ s.name }}</span>
-                  <span class="subject-pct">{{ subjectPercent(s.mastery) }}%</span>
-                </div>
-                <div class="subject-bar"><i :style="{ width: subjectPercent(s.mastery) + '%' }"></i></div>
-              </div>
-            </div>
-          </div>
-
           <div v-if="!ready" class="mastery-warn">
             <p>掌握度不足，建议前往封印室（错题本）复习本章知识点，或重打本章剧情提升掌握度。</p>
             <button class="btn-ghost" @click="replayChapter">重打本章复习</button>
           </div>
+
+          <!-- 晋升仪式VIP服务：购买入口 + 材料齐全后一键晋升 -->
+          <div class="vip-box" :class="{ owned: vip.owned }">
+            <div class="vip-info">
+              <b>✦ {{ vip.name }}</b>
+              <span v-if="vip.owned">已开通 · 材料齐全后可一键完成晋升（仍消耗材料）</span>
+              <span v-else>开通后，材料齐全即可一键完成晋升（免答仪式题，仍消耗材料）</span>
+            </div>
+            <div v-if="!vip.owned" class="vip-buy">
+              <span class="vip-price">{{ vip.price }} 金币</span>
+              <button class="btn-gold" :disabled="buyingVip" @click="buyVip">{{ buyingVip ? '开通中…' : '购买VIP服务' }}</button>
+            </div>
+            <div v-else class="vip-buy">
+              <button class="btn-gold" :disabled="vipAscending || !vipMaterialsReady" @click="vipInstantAscend">
+                {{ vipAscending ? '晋升中…' : (vipMaterialsReady ? '一键晋升' : '材料未齐') }}
+              </button>
+            </div>
+          </div>
+          <p v-if="vip.owned && !vipMaterialsReady" class="vip-tip">晋升材料尚未集齐，可进入下方仪式步骤查看缺少哪些材料，或使用一键打包前往古灵阁购买。</p>
 
           <div class="mode-choose">
             <button class="mode-btn" :disabled="!ready" @click="start('learn')"><b>学习模式</b><span>晋升综合题 · 多步推导</span></button>
@@ -410,6 +616,7 @@ function subjectStrong(s) {
             <div class="result-mark">✦</div>
             <h3>晋升仪式完成</h3>
             <p>你已晋升至 <b>序列 {{ game.sequence }}</b>，灵性回满，积分 +500。</p>
+            <p v-if="usedVip" class="sub">晋升仪式VIP服务已代为完成仪式，材料已扣除。</p>
             <p class="sub">{{ activeRitual ? activeRitual.no : '' }}已解锁下一章，可前往章节地图继续旅程。</p>
             <button class="btn-gold" @click="router.push('/chapter-select')">前往章节地图</button>
             <button class="btn-ghost" @click="reset">留在此地</button>
@@ -622,11 +829,22 @@ function subjectStrong(s) {
 .pick-icon { color: var(--gold); font-size: 13px; }
 .pick-name { font-size: 13px; color: var(--paper); }
 .pick-qty { font-size: 11px; color: var(--gold-bright); }
+.pick-lack { font-size: 10px; color: #b98a8a; padding: 1px 6px; border: 1px solid rgba(185,138,138,.45); border-radius: 9px; }
 .pick-empty { font-size: 12px; color: var(--muted); padding: 12px; }
 .check-fail { max-width: 560px; margin: 0 auto 14px; padding: 12px 16px; border: 1px solid rgba(192,86,86,.5); border-radius: 10px; background: rgba(192,86,86,.1); }
 .check-fail p { font-size: 13px; color: #e09090; margin: 4px 0; }
 .check-fail .cf-sub { font-size: 12px; color: var(--muted-light); margin-top: 8px; }
 .submit-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.vip-box { display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap; max-width: 640px; margin: 14px auto 0; padding: 12px 16px; border: 1px solid rgba(201,164,92,.4); border-radius: 12px; background: linear-gradient(180deg, rgba(201,164,92,.12), rgba(201,164,92,.04)); text-align: left; }
+.vip-box.owned { border-color: var(--gold); box-shadow: 0 0 14px rgba(201,164,92,.18); }
+.vip-info { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 4px; }
+.vip-info b { font-size: 14px; letter-spacing: 2px; color: var(--gold-bright); }
+.vip-info span { font-size: 11px; color: var(--muted-light); line-height: 1.5; }
+.vip-buy { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.vip-price { font-size: 13px; color: var(--gold-bright); letter-spacing: 1px; }
+.vip-tip { max-width: 640px; margin: 8px auto 0; font-size: 11px; color: var(--muted); text-align: center; line-height: 1.6; }
+.vip-bar { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; max-width: 640px; margin: 0 auto 14px; padding: 10px 14px; border: 1px solid rgba(201,164,92,.45); border-radius: 10px; background: rgba(201,164,92,.1); font-size: 12px; color: var(--gold-bright); }
+.vip-bar .btn-gold { margin: 0; }
 .btn-gold:disabled { opacity: .4; cursor: not-allowed; filter: none; }
 .btn-danger { padding: 10px 26px; border-radius: 20px; cursor: pointer; font-size: 14px; letter-spacing: 2px; color: #fff; background: #b03a3a; border: none; margin: 6px; }
 .confirm-mask { position: fixed; inset: 0; z-index: 96; background: rgba(10,10,14,.8); display: flex; align-items: center; justify-content: center; padding: 20px; }
@@ -665,6 +883,7 @@ function subjectStrong(s) {
 .fx-enter-from, .fx-leave-to { opacity: 0; }
 
 /* 愚者洞察 · 八门学科掌握度（仅作晋升参考，不参与判定） */
+.subject-insight-top { margin: 0 auto 16px; }
 .subject-insight { max-width: 640px; margin: 16px auto 0; padding: 16px 18px; text-align: left; border: 1px solid rgba(90,122,154,.35); border-radius: 12px; background: radial-gradient(circle at 50% 0%, rgba(90,122,154,.12), transparent 60%), rgba(20,19,26,.5); }
 .insight-title { text-align: center; margin-bottom: 14px; }
 .insight-title h4 { margin: 0 0 4px; font-size: 15px; letter-spacing: 3px; color: var(--spirit); }

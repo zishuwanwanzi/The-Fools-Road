@@ -1,15 +1,23 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useGame, pushToast } from '../store/game'
 import { api } from '../api'
 import { professions } from '../data/professions'
 import gulinggeImg from '../assets/古灵阁-对称居中.png'
 
 const router = useRouter()
+const route = useRoute()
 const game = useGame()
 
-const tab = ref('shop') // shop / cart / bank / bag / market / ticker / watchlist
+// 支持从仪式室「一键打包」跳转：/gulingge?tab=cart&pack=ascension&career=...&seq=...
+const GULINGGE_TABS = ['shop', 'cart', 'bank', 'bag', 'market', 'ticker', 'watchlist']
+const initialTab = GULINGGE_TABS.includes(String(route.query.tab || '')) ? String(route.query.tab) : 'shop'
+const tab = ref(initialTab) // shop / cart / bank / bag / market / ticker / watchlist
+const packInfo = computed(() => {
+  if (route.query.pack !== 'ascension') return null
+  return { career: String(route.query.career || ''), seq: String(route.query.seq || '') }
+})
 const wallet = ref({ coins: 0, coinsFrozen: 0, coinsBank: 0 })
 const inventory = ref([])
 const ledger = ref([])
@@ -22,6 +30,7 @@ function isActing(key) { return acting.value === key }
 
 // 柜台：后端筛选目录（职业/稀有度/排序/关键词）
 const shopCatalogItems = ref([])
+const recommendList = ref([])
 const careers = ref([])
 const rarities = ref([])
 const careerFilter = ref('')
@@ -120,6 +129,14 @@ async function loadShopCatalog() {
     registerNames(shopCatalogItems.value)
   } catch (e) {
     pushToast((e && e.message) || '商品加载失败', 'error')
+  }
+}
+async function loadRecommend() {
+  try {
+    const r = await api.gulingge.recommendItems(4)
+    recommendList.value = (r && r.data && r.data.list) || []
+  } catch {
+    recommendList.value = []
   }
 }
 async function loadCatalogMeta() {
@@ -502,7 +519,7 @@ async function refresh() {
   loading.value = true
   error.value = ''
   try {
-    await Promise.all([loadWallet(), loadInventory(), loadLedger(), loadMarket(), loadShopCatalog(), loadCatalogMeta()])
+    await Promise.all([loadWallet(), loadInventory(), loadLedger(), loadMarket(), loadShopCatalog(), loadCatalogMeta(), loadRecommend()])
   } catch (e) {
     error.value = (e && e.message) || '加载失败，请确认已登录'
   } finally {
@@ -795,7 +812,7 @@ const doors = [
 const reasonLabel = {
   shop_buy: '柜台购买', shop_sell: '回收出售', chapter_reward: '章节奖励',
   market_buy: '交易成交', market_list: '挂单', ascension: '晋升消耗',
-  test_fixture: '测试', bank_fee: '保管费'
+  service_buy: '晋升仪式VIP服务', test_fixture: '测试', bank_fee: '保管费'
 }
 const orderStatusLabel = { pending: '待付款', paid: '已完成', cancelled: '已取消' }
 const listingStatusLabel = { active: '进行中', sold: '已成交', cancelled: '已取消', expired: '已过期' }
@@ -917,6 +934,27 @@ onMounted(refresh)
             </div>
           </div>
 
+          <!-- 猜你喜欢：矩阵分解推荐（模型不可用时按职业规则降级） -->
+          <div v-if="recommendList.length" class="recommend-box">
+            <div class="recommend-head">
+              <h4 class="sub-title" style="margin: 0">猜你喜欢 · 智能推荐</h4>
+              <span class="recommend-sub">基于全服购买记录与你当前途径的智能预测</span>
+            </div>
+            <div class="recommend-row">
+              <div v-for="it in recommendList" :key="'rec-' + it.itemId" class="shop-card rec-card">
+                <div class="sc-head"><span class="sc-name">{{ it.name }}</span><span class="sc-price">{{ it.price }} 金币</span></div>
+                <div class="sc-meta">
+                  <span>{{ it.career || '通用' }} · 序列{{ it.seq }}</span>
+                  <span v-if="it.source === 'fallback'" class="limited">同途推荐</span>
+                </div>
+                <div class="sc-actions">
+                  <button class="sc-buy" :disabled="acting !== ''" @click="buy(it)">{{ isActing('buy:' + it.itemId) ? '处理中…' : '购买' }}</button>
+                  <button class="sc-list" :disabled="acting !== ''" @click="addToCart(it)">{{ isActing('cart:' + it.itemId) ? '处理中…' : '加入购物车' }}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="shop-grid">
             <div v-for="it in shopCatalogItems" :key="it.itemId" class="shop-card">
               <div class="sc-head"><span class="sc-name">{{ it.name }}</span></div>
@@ -938,6 +976,11 @@ onMounted(refresh)
 
         <!-- 购物车 -->
         <div v-if="tab === 'cart'" class="gk-panel">
+          <!-- 仪式室一键打包提示：对应晋升材料已加入购物车 -->
+          <div v-if="packInfo" class="pack-banner">
+            <span>✦ 晋升打包：{{ packInfo.career }} · 序列 {{ packInfo.seq }} 所需且未持有的材料已加入购物车，结算下单并支付后即可返回仪式室晋升。</span>
+            <button class="sc-list" @click="router.push('/ritual-room')">返回仪式室 →</button>
+          </div>
           <div class="cart-summary">
             <span>共 {{ cartSummary.itemCount }} 件</span>
             <span class="gold">合计 {{ cartSummary.totalAmount }} 金币</span>
@@ -1237,6 +1280,7 @@ onMounted(refresh)
 
 /* 内容面板 */
 .gk-panel { margin: 10px 6px 6px; padding: 14px; border-radius: 12px; background: rgba(26,24,32,.72); border: 1px solid rgba(138,138,146,.25); }
+.pack-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px; border: 1px solid rgba(201,164,92,.5); border-radius: 10px; background: rgba(201,164,92,.1); font-size: 12px; color: var(--gold-bright); line-height: 1.6; }
 .gk-error { text-align: center; color: #e09090; font-size: 13px; margin: 8px; }
 .gk-loading { text-align: center; color: var(--muted); font-size: 13px; margin: 8px; }
 .gk-empty { text-align: center; color: var(--muted); font-size: 13px; padding: 14px; }
@@ -1277,6 +1321,11 @@ onMounted(refresh)
 
 /* 小标题 */
 .sub-title { font-size: 13px; color: var(--gold); letter-spacing: 2px; margin: 14px 0 8px; padding-bottom: 6px; border-bottom: 1px dashed rgba(201,164,92,.3); }
+.recommend-box { margin: 14px 0 4px; padding: 12px 12px 10px; border: 1px solid rgba(201,164,92,.35); border-radius: 12px; background: linear-gradient(180deg, rgba(201,164,92,.1), rgba(201,164,92,.02)); }
+.recommend-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.recommend-sub { font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+.recommend-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.rec-card { border-color: rgba(201,164,92,.32); background: rgba(201,164,92,.05); }
 
 /* 订单 / 我的交易行 */
 .order-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 11px; margin-bottom: 6px; border: 1px solid rgba(138,138,146,.22); border-radius: 8px; background: rgba(138,138,146,.04); font-size: 12px; }

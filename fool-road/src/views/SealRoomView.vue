@@ -1,8 +1,9 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { useGame, reviewWrong, MASTERY_THRESHOLD } from '../store/game'
+import { useGame, reviewWrong, pushToast, MASTERY_THRESHOLD } from '../store/game'
 import { api, hasUserToken } from '../api'
+import { questionBank } from '../data/questionBank'
 
 const router = useRouter()
 const game = useGame()
@@ -16,6 +17,9 @@ const remoteLoaded = ref(false)
 // 到期需复习的错题数与最薄弱学科（登录时并行拉取，失败静默）
 const dueCount = ref(0)
 const weakList = ref([])
+
+// 相似错题推荐缓存：cardKey → 推荐列表（作答后按 TF-IDF 相似度拉取）
+const similarMap = reactive({})
 
 // 统一卡片唯一标识：本地错题用 key（subject||question），后端卡片用 chapterId||quizKey||mode
 function cardKey(w) {
@@ -34,7 +38,8 @@ function toCardShape(card) {
     type: card.type || 'choice',
     wrongCount: card.wrongCount ?? 1,
     mastery: card.mastery ?? 0,
-    mastered: !!card.mastered,
+    // 订正门槛 2 次：老数据 mastery 已达门槛但未标记的也算已订正
+    mastered: !!card.mastered || (card.mastery ?? 0) >= MASTERY_THRESHOLD,
     chapterId: card.chapterId || '',
     quizKey: card.quizKey || '',
     mode: card.mode || ''
@@ -68,8 +73,13 @@ const source = computed(() => {
   return game.wrongBook
 })
 
-const pending = computed(() => source.value.filter((w) => !w.mastered))
-const mastered = computed(() => source.value.filter((w) => w.mastered))
+// 是否已订正完成（连续答对达 2 次；订正后记录仍保留可见）
+function isMastered(w) {
+  return !!w.mastered || (Number(w.mastery) || 0) >= MASTERY_THRESHOLD
+}
+
+const pending = computed(() => source.value.filter((w) => !isMastered(w)))
+const mastered = computed(() => source.value.filter((w) => isMastered(w)))
 const list = computed(() => (tab.value === 'pending' ? pending.value : mastered.value))
 
 // 推荐补强一句话：未接触（rate=null）标注「尚未涉猎」
@@ -103,6 +113,7 @@ function toggle(w) {
   } else {
     openKey.value = k
     resetAttempt(w)
+    loadSimilar(w)
   }
 }
 
@@ -122,10 +133,165 @@ function answerText(w, key) {
   return w.options.find((o) => o.key === key)?.text || key
 }
 
-// 登录时把复习结果同步到后端错题本（火后即忘，失败不阻断本地判分）
-function syncReviewRemote(w, correct) {
-  if (!hasUserToken() || !w.chapterId || !w.quizKey) return
-  api.wrongBook.review(w.chapterId, w.quizKey, w.mode, correct).catch(() => {})
+// 卡片复习状态乐观更新（服务端返回后用权威值覆盖）
+function bumpCard(w, correct) {
+  if (correct) {
+    w.mastery = Math.min(MASTERY_THRESHOLD, (Number(w.mastery) || 0) + 1)
+    if (w.mastery >= MASTERY_THRESHOLD) w.mastered = true
+  } else {
+    w.wrongCount = (Number(w.wrongCount) || 0) + 1
+    w.mastery = 0
+    w.mastered = false
+  }
+}
+
+// 复习一次错题：本地存档 + 后端错题本同步 + 页面展示卡片立即更新
+// 订正完成的门槛为连续答对 2 次；完成后卡片转入「已订正」，但仍保留在记录中可查看
+function handleReview(w, correct) {
+  const wasMastered = isMastered(w)
+  const usingRemote = hasUserToken() && remoteLoaded.value && remoteCards.value.length > 0
+  if (usingRemote && w.chapterId && w.quizKey) {
+    bumpCard(w, correct)
+    // 本地存档同步（错题本按 subject||question 存储，key 不同时不会命中）
+    reviewWrong(cardKey(w), correct)
+    api.wrongBook.review(w.chapterId, w.quizKey, w.mode, correct)
+      .then((r) => {
+        const card = r && r.data && r.data.card
+        if (card) Object.assign(w, toCardShape(card))
+      })
+      .catch(() => { /* 后端不可用：保留乐观更新 */ })
+  } else {
+    reviewWrong(cardKey(w), correct)
+  }
+  if (correct && !wasMastered && isMastered(w)) {
+    pushToast(`✦ 订正完成 · 已移入「已订正」记录（曾错 ${w.wrongCount} 次）`, 'achieve')
+  }
+  loadSimilar(w)
+}
+
+// 本地兜底相似度（服务端相似题不可用/本地错题本时才用）：汉字二元切词余弦
+function bigrams(text) {
+  const s = String(text || '').replace(/\s+/g, '')
+  const out = []
+  for (let i = 0; i < s.length - 1; i++) out.push(s.slice(i, i + 2))
+  return out
+}
+function bankToLocalItem(q, score) {
+  const options = (q.options || []).map((text, i) => ({ key: String.fromCharCode(65 + i), text }))
+  const answer = typeof q.answer === 'number' ? String.fromCharCode(65 + q.answer) : q.answer
+  return {
+    key: 'bank:' + q.id,
+    source: 'bank',
+    subject: q.subject || '408题库',
+    question: q.question || '',
+    options,
+    answer,
+    explain: q.explain || '',
+    score
+  }
+}
+
+function localSimilar(w, limit = 4) {
+  const base = bigrams(w.question)
+  if (!base.length) return []
+  const baseSet = new Set(base)
+  const curKey = cardKey(w)
+  const overlap = (text) => {
+    const other = new Set(bigrams(text))
+    let hit = 0
+    for (const t of baseSet) if (other.has(t)) hit += 1
+    return hit
+  }
+  const fromWrong = game.wrongBook
+    .filter((x) => cardKey(x) !== curKey)
+    .map((x) => ({
+      ...x,
+      score: overlap(x.question),
+      source: 'wrong',
+      options: (x.type || 'choice') === 'choice' ? (x.options || []) : [],
+      answer: (x.type || 'choice') === 'choice' ? (x.answer || '') : '',
+      explain: x.explain || ''
+    }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((x) => ({ key: cardKey(x), source: 'wrong', subject: x.subject || '未分类', question: x.question, options: x.options, answer: x.answer, explain: x.explain, score: x.score }))
+
+  const out = fromWrong.slice()
+  if (out.length < limit) {
+    const bankHits = questionBank
+      .filter((q) => q.question !== w.question)
+      .map((q) => ({ q, score: overlap(q.question) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => (b.score - a.score) || ((b.q.subject === w.subject ? 1 : 0) - (a.q.subject === w.subject ? 1 : 0)))
+      .slice(0, limit - out.length)
+    for (const { q, score } of bankHits) out.push(bankToLocalItem(q, score))
+  }
+  return out
+}
+
+// 相似错题推荐：从错题本中找与当前题面最相似的其它题（TF-IDF 优先，失败/为空时本地兜底）
+async function loadSimilar(w) {
+  const k = cardKey(w)
+  if (similarMap[k]) return
+  let list = []
+  if (hasUserToken() && w.chapterId && w.quizKey) {
+    try {
+      const r = await api.recommend.similar({ chapterId: w.chapterId, quizKey: w.quizKey, mode: w.mode, limit: 4 })
+      list = (r && r.data && r.data.list) || []
+    } catch {
+      list = []
+    }
+  }
+  if (!list.length) list = localSimilar(w)
+  similarMap[k] = list
+  // 预先初始化每道相似题的作答状态，避免渲染阶段动态创建响应式字段
+  for (const simp of list) {
+    if (!similarStates[simp.key]) similarStates[simp.key] = { open: false, picked: '', revealed: false, correct: false }
+  }
+}
+
+// ===== 相似题作答（直接内联作答推荐出来的相似题） =====
+const similarStates = reactive({})
+function similarState(simp) {
+  if (!similarStates[simp.key]) similarStates[simp.key] = { open: false, picked: '', revealed: false, correct: false }
+  return similarStates[simp.key]
+}
+function toggleSimilar(simp) {
+  const st = similarState(simp)
+  st.open = !st.open
+  if (st.open) { st.picked = ''; st.revealed = false; st.correct = false }
+}
+function pickSimilar(simp, key) {
+  const st = similarState(simp)
+  if (st.revealed) return
+  st.picked = key
+  st.revealed = true
+  st.correct = key === simp.answer
+}
+function similarOptClass(simp, key) {
+  const st = similarState(simp)
+  if (!st.revealed) return ''
+  if (key === simp.answer) return 'correct'
+  if (key === st.picked) return 'wrong'
+  return 'dim'
+}
+function similarRetry(simp) {
+  const st = similarState(simp)
+  st.picked = ''; st.revealed = false; st.correct = false
+}
+function similarRightText(simp) {
+  const hit = (simp.options || []).find((o) => o.key === simp.answer)
+  return hit ? hit.text : (simp.answer || '')
+}
+
+// 点击相似封印物：切到对应标签页并展开该错题
+function openSimilar(simp) {
+  const key = `${simp.chapterId || ''}||${simp.quizKey || ''}||${simp.mode || ''}`
+  const card = source.value.find((x) => cardKey(x) === key)
+  if (!card) return
+  tab.value = card.mastered ? 'mastered' : 'pending'
+  openKey.value = key
 }
 
 // choice：点选判对错
@@ -135,8 +301,7 @@ function pick(w, key) {
   s.picked = key
   s.revealed = true
   s.correct = key === w.answer
-  reviewWrong(cardKey(w), s.correct)
-  syncReviewRemote(w, s.correct)
+  handleReview(w, s.correct)
 }
 
 // fill：输入判对错
@@ -145,8 +310,7 @@ function submitFill(w) {
   if (s.revealed || !s.fill.trim()) return
   s.revealed = true
   s.correct = s.fill.trim() === String(w.answer)
-  reviewWrong(cardKey(w), s.correct)
-  syncReviewRemote(w, s.correct)
+  handleReview(w, s.correct)
 }
 
 // order：点选排序后判对错
@@ -162,8 +326,7 @@ function submitOrder(w) {
   if (s.orderPicked.length !== w.answer.length) return
   s.revealed = true
   s.correct = s.orderPicked.every((k, i) => k === w.answer[i])
-  reviewWrong(cardKey(w), s.correct)
-  syncReviewRemote(w, s.correct)
+  handleReview(w, s.correct)
 }
 
 function retry(w) {
@@ -217,11 +380,11 @@ function back() {
       <div class="sr-top">
         <div class="sr-stat">
           <div class="sr-stat-num">{{ pending.length }}</div>
-          <div class="sr-stat-label">待封印（复习）</div>
+          <div class="sr-stat-label">待订正（复习）</div>
         </div>
         <div class="sr-stat">
           <div class="sr-stat-num">{{ mastered.length }}</div>
-          <div class="sr-stat-label">已掌握</div>
+          <div class="sr-stat-label">已订正</div>
         </div>
         <div class="sr-stat">
           <div class="sr-stat-num">{{ source.length }}</div>
@@ -231,32 +394,33 @@ function back() {
 
       <div class="sr-tabs">
         <button class="sr-tab" :class="{ active: tab === 'pending' }" @click="tab = 'pending'">
-          待复习 <b>{{ pending.length }}</b>
+          待订正 <b>{{ pending.length }}</b>
         </button>
         <button class="sr-tab" :class="{ active: tab === 'mastered' }" @click="tab = 'mastered'">
-          已掌握 <b>{{ mastered.length }}</b>
+          已订正（曾错记录） <b>{{ mastered.length }}</b>
         </button>
       </div>
 
       <!-- 空状态 -->
       <div v-if="!list.length" class="sr-empty">
         <div class="sr-empty-mark">◈</div>
-        <p v-if="tab === 'pending'">没有待封印的错题。答错的题目会化作「封印物档案」收容在此，等待你重新降服。</p>
-        <p v-else>还没有已掌握的档案。连续答对 {{ MASTERY_THRESHOLD }} 次，封印物便会归于平静。</p>
+        <p v-if="tab === 'pending'">没有待订正的错题。答错的题目会化作「封印物档案」收容在此，等待你重新降服。</p>
+        <p v-else>还没有已订正的档案。连续答对 {{ MASTERY_THRESHOLD }} 次即可标记订正完成，曾经的错题记录会保留在此。</p>
       </div>
 
       <!-- 错题列表 -->
       <div class="sr-list">
-        <div v-for="w in list" :key="cardKey(w)" class="sr-card" :class="{ mastered: w.mastered }">
+        <div v-for="w in list" :key="cardKey(w)" class="sr-card" :class="{ mastered: isMastered(w) }">
           <div class="sr-card-head" @click="toggle(w)">
             <div class="sr-card-top">
               <span class="sr-tag">{{ w.subject }}</span>
-              <span v-if="w.mastered" class="sr-done">已掌握</span>
+              <span v-if="isMastered(w)" class="sr-done">✓ 订正完成</span>
             </div>
             <div class="sr-question">{{ w.question }}</div>
             <div class="sr-meta">
-              <span class="sr-count">封印 {{ w.wrongCount }} 次</span>
-              <span class="sr-mastery">掌握 {{ w.mastery }} / {{ MASTERY_THRESHOLD }}</span>
+              <span class="sr-count">曾错 {{ w.wrongCount }} 次</span>
+              <span class="sr-mastery" v-if="isMastered(w)">已订正 · 连续答对 {{ MASTERY_THRESHOLD }} 次</span>
+              <span class="sr-mastery" v-else>订正进度 {{ w.mastery }} / {{ MASTERY_THRESHOLD }}</span>
               <span class="sr-arrow">{{ openKey === cardKey(w) ? '收起' : '重做 / 回顾' }}</span>
             </div>
           </div>
@@ -320,9 +484,48 @@ function back() {
               <div class="sr-verdict">{{ stateFor(w).correct ? '✦ 降服成功' : '✧ 再度失控' }}</div>
               <div class="sr-answer">正确：{{ rightAnswerText(w) }}</div>
               <div class="sr-explain">{{ w.explain }}</div>
-              <div v-if="w.mastered" class="sr-mastered-note">◈ 连续答对，封印物已归于平静（已掌握）。</div>
-              <div v-else class="sr-mastered-note">还需连续答对 {{ MASTERY_THRESHOLD - w.mastery }} 次方可掌握。</div>
+              <div v-if="isMastered(w)" class="sr-mastered-note">◈ 连续答对 {{ MASTERY_THRESHOLD }} 次，已订正完成；错题记录仍保留在此可回顾。</div>
+              <div v-else class="sr-mastered-note">还需连续答对 {{ MASTERY_THRESHOLD - w.mastery }} 次即可标记订正完成。</div>
               <button class="btn btn-ghost sr-retry" @click="retry(w)">再 答 一 次</button>
+            </div>
+
+            <!-- 相似封印物：AI 相似度推荐，可直接作答（错题本内优先 + 408 题库补足） -->
+            <div v-if="similarMap[cardKey(w)] && similarMap[cardKey(w)].length" class="sr-similar">
+              <div class="sr-similar-title">相似封印物 · AI 同类强化（点击题目直接作答）</div>
+              <div class="sr-similar-list">
+                <div v-for="simp in similarMap[cardKey(w)]" :key="simp.key" class="sr-similar-card">
+                  <button class="sr-similar-item" @click="toggleSimilar(simp)">
+                    <span class="sr-similar-subject">{{ simp.subject }}</span>
+                    <span class="sr-similar-q">{{ simp.question }}</span>
+                    <span class="sr-similar-go">{{ similarState(simp).open ? '收起' : '作答' }}</span>
+                  </button>
+                  <div v-if="similarState(simp).open" class="sr-similar-review">
+                    <template v-if="simp.options && simp.options.length">
+                      <div class="sr-options">
+                        <button
+                          v-for="o in simp.options" :key="o.key" class="sr-opt"
+                          :class="similarOptClass(simp, o.key)"
+                          :disabled="similarState(simp).revealed"
+                          @click="pickSimilar(simp, o.key)"
+                        >
+                          <span class="sr-opt-key">{{ o.key }}</span>
+                          <span class="sr-opt-text">{{ o.text }}</span>
+                        </button>
+                      </div>
+                      <div v-if="similarState(simp).revealed" class="sr-feedback" :class="similarState(simp).correct ? 'ok' : 'bad'">
+                        <div class="sr-verdict">{{ similarState(simp).correct ? '✦ 降服成功' : '✧ 再度失控' }}</div>
+                        <div class="sr-answer">正确：{{ similarRightText(simp) }}</div>
+                        <div v-if="simp.explain" class="sr-explain">{{ simp.explain }}</div>
+                        <button class="btn btn-ghost sr-retry" @click="similarRetry(simp)">再 答 一 次</button>
+                      </div>
+                    </template>
+                    <template v-else>
+                      <p class="sr-explain">该相似题暂无选项，可点击下方打开原错题回顾。</p>
+                      <button class="btn btn-ghost sr-retry" @click="openSimilar(simp)">打开原错题</button>
+                    </template>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -502,6 +705,17 @@ function back() {
 .sr-answer { font-size: 13px; color: var(--gold-bright); margin-bottom: 4px; }
 .sr-explain { font-size: 13px; line-height: 1.8; color: var(--paper-2); }
 .sr-mastered-note { margin-top: 8px; font-size: 11px; color: var(--muted-light); letter-spacing: 1px; }
+.sr-similar { margin-top: 12px; padding-top: 10px; border-top: 1px dashed rgba(201, 164, 92, 0.25); }
+.sr-similar-title { font-size: 11px; letter-spacing: 2px; color: var(--gold); margin-bottom: 8px; }
+.sr-similar-list { display: flex; flex-direction: column; gap: 6px; }
+.sr-similar-item { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; padding: 9px 10px; border: none; border-radius: 0; background: transparent; cursor: pointer; }
+.sr-similar-item:hover { background: rgba(201, 164, 92, 0.1); }
+.sr-similar-subject { flex-shrink: 0; font-size: 10px; padding: 1px 6px; border: 1px solid rgba(201, 164, 92, 0.4); border-radius: 8px; color: var(--gold-bright); }
+.sr-similar-q { font-size: 12px; color: var(--muted-light); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; flex: 1; }
+.sr-similar-card { border: 1px solid rgba(138, 138, 146, 0.22); border-radius: 9px; background: rgba(138, 138, 146, 0.04); overflow: hidden; }
+.sr-similar-go { flex-shrink: 0; font-size: 11px; color: var(--gold-bright); padding: 1px 7px; border: 1px solid rgba(201, 164, 92, 0.4); border-radius: 8px; }
+.sr-similar-review { padding: 10px 12px 12px; border-top: 1px dashed rgba(201, 164, 92, 0.22); background: rgba(20, 20, 26, 0.35); }
+.sr-similar-review .sr-feedback { margin-top: 10px; }
 .sr-retry { margin-top: 12px; width: 100%; }
 
 @media (max-width: 900px) {

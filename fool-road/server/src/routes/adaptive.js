@@ -3,6 +3,7 @@
 import { Router } from 'express'
 import { authUser } from '../middleware/auth.js'
 import * as adaptive from '../services/adaptive.js'
+import { irtProbability } from '../services/ai/irt.js'
 
 const router = Router()
 router.use(authUser)
@@ -41,7 +42,10 @@ router.get('/next', async (req, res, next) => {
     if (!subject) return res.status(400).json({ error: '缺少 subject', code: 'BAD_SUBJECT' })
     if (!difficulties.length) return res.status(400).json({ error: '缺少 difficulties', code: 'BAD_DIFFICULTIES' })
     const difficulty = await adaptive.selectDifficulty(undefined, { userId: uid(req), subject, difficulties })
-    res.json({ ok: true, data: { difficulty } })
+    // 同时返回该难度下的预估答对概率，供前端展示「智推难度 · 答对率约 X%」
+    const theta = await adaptive.getAbility(undefined, { userId: uid(req), subject })
+    const probability = Math.round(irtProbability(theta, difficulty) * 10000) / 10000
+    res.json({ ok: true, data: { difficulty, probability } })
   } catch (e) { next(e) }
 })
 

@@ -111,11 +111,19 @@ onMounted(loadTasks)
 
 <style scoped>
 .tk { min-height: 100vh; }
-.tk-head { display: flex; align-items: center; gap: 16px; padding: 20px 28px; border-bottom: 1px solid rgba(201,164,92,0.15); }
+.tk-head { display: flex; align-items: center; gap: 16px; padding: 20px 28px; border-bottom: 1px solid rgba(201,164,92,0.15); flex-shrink: 0; }
 .tk-title h2 { margin: 0; font-family: var(--serif); color: var(--paper); font-size: 20px; }
 .tk-title p { margin: 2px 0 0; color: var(--gold); font-size: 12px; opacity: 0.8; }
 
-.tk-body { padding: 24px 28px; max-width: 720px; }
+/* 关键修复：body 独立滚动，不再被 .page 的 overflow:hidden 裁切 */
+.tk-body {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 24px 28px;
+  max-width: 720px;
+  width: 100%;
+}
 .tk-empty { color: #8a8a94; font-size: 14px; }
 .tk-group { margin-bottom: 26px; }
 .tk-group-title { color: var(--gold); font-size: 13px; letter-spacing: 1px; margin-bottom: 12px; }

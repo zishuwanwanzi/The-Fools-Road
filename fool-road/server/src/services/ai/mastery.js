@@ -33,8 +33,10 @@ export async function getMastery(userId, db = { query }) {
     'SELECT kp_id, mastery FROM knowledge_mastery WHERE user_id = $1',
     [userId]
   )
+  // query() 返回数组，mock-client 返回 { rows }，两者都兼容
+  const rows = Array.isArray(r) ? r : (r && r.rows) || []
   const map = {}
-  for (const row of r.rows) map[row.kp_id] = Number(row.mastery)
+  for (const row of rows) map[row.kp_id] = Number(row.mastery)
   return KNOWLEDGE_POINTS.map((k, i) => ({
     skill: i,
     kpId: k.kpId,
@@ -62,7 +64,7 @@ export async function recordInteraction({ userId, kpId, correct, db = { query },
     'SELECT kp_id, correct FROM mastery_events WHERE user_id = $1 ORDER BY id',
     [userId]
   )
-  const interactions = r.rows
+  const interactions = (Array.isArray(r) ? r : (r && r.rows) || [])
     .map((row) => ({ skill: kpIndex(row.kp_id), correct: !!row.correct }))
     .filter((it) => it.skill >= 0)
 

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { useGame, progressRoute, syncProfileNow, pullSave } from '../store/game'
+import { useGame, progressRoute, syncProfileNow, syncWallet, pullSave } from '../store/game'
 import { api, setUserToken, setCurrentUser, setAdminToken } from '../api'
 import loginBg from '../assets/login-visual.png'
 
@@ -77,6 +77,7 @@ async function submit() {
     }
     enter()
     syncProfileNow()
+    syncWallet()
   } catch (e) {
     error.value = e.message || '操作失败，请稍后重试'
   } finally {
